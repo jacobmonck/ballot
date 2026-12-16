@@ -5,7 +5,7 @@ import type { Attendance, EventInfo, Roster, RosterPerson } from "../../shared/a
 import { helperMayCorrect } from "../../shared/events";
 import { formatEvent, formatTime } from "../../shared/time";
 import { PnmPhoto } from "../components/PnmPhoto";
-import { change, get, messageOf } from "./api";
+import { ApiFailure, change, get, messageOf } from "./api";
 import { LoadError, useChapter } from "./ChairRoutes";
 import { ErrorText } from "./Field";
 
@@ -116,6 +116,16 @@ export function EventPage() {
     if (rejoin && !confirm(`${name} withdrew. Check them in and register them again?`)) return;
     void act(id, () => change("PUT", `${path}/attendance/${id}`, { rejoin }));
   };
+  const letIn = (id: string, name: string) =>
+    void act(id, async () => {
+      const send = (rejoin: boolean) => change("POST", `${path}/waiting/${id}`, { rejoin });
+      try {
+        await send(false);
+      } catch (failure) {
+        if (!(failure instanceof ApiFailure && failure.code === "withdrawn")) throw failure;
+        if (confirm(`The person with ${name}'s email withdrew. Let them in and register them again?`)) await send(true);
+      }
+    });
   const undo = ({ id, name }: RosterPerson) => {
     if (confirm(`Take ${name} off the list?`)) void act(id, () => change("DELETE", `${path}/attendance/${id}`));
   };
@@ -163,7 +173,7 @@ export function EventPage() {
                   type="button"
                   className="btn btn-sm btn-primary shrink-0"
                   disabled={busy === id}
-                  onClick={() => void act(id, () => change("POST", `${path}/waiting/${id}`))}
+                  onClick={() => letIn(id, name)}
                 >
                   Let them in
                 </button>

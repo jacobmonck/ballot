@@ -46,6 +46,13 @@ export function checkInStatements(
   ];
 }
 
+// Withdrawing is the PNM's decision, so nobody undoes it without being asked.
+function requireBack(pnm: { status: PnmStatus } | null, rejoin: boolean) {
+  if (pnm?.status === "withdrawn" && !rejoin) {
+    throw new HttpError(409, "withdrawn", "They withdrew. Checking in registers them again.");
+  }
+}
+
 // Checks one person in and says when they were first checked in.
 export async function checkIn(
   event: EventRow,
@@ -56,9 +63,7 @@ export async function checkIn(
   const pnm = await env.DB.prepare("SELECT status FROM pnm WHERE id = ? AND cycle_id = ?")
     .bind(pnmId, event.cycle_id)
     .first<{ status: PnmStatus }>();
-  if (pnm?.status === "withdrawn" && !rejoin) {
-    throw new HttpError(409, "withdrawn", "They withdrew. Checking in registers them again.");
-  }
+  requireBack(pnm, rejoin);
 
   if (pnm) await env.DB.batch(checkInStatements(event, pnmId, by));
   const row = await env.DB.prepare("SELECT at FROM attendance WHERE event_id = ? AND pnm_id = ?")
@@ -185,6 +190,12 @@ chapterEvents.post("/:event/waiting/:pending", async (c) => {
     .bind(c.req.param("pending"), event.id)
     .first<{ id: string; email: string }>();
   if (!pending) throw new HttpError(404, "not_found", "They've already been let in, or their sign-up is gone.");
+
+  const { rejoin } = await readJson(c, z.object({ rejoin: z.boolean().optional() }));
+  const existing = await env.DB.prepare(`SELECT status FROM pnm WHERE ${PNM_BY_EMAIL} AND cycle_id = ?2`)
+    .bind(pending.email, event.cycle_id)
+    .first<{ status: PnmStatus }>();
+  requireBack(existing, rejoin ?? false);
 
   const now = Date.now();
   await env.DB.batch([

@@ -433,6 +433,42 @@ describe("signing up at an event", () => {
     expect((await letIn(chair, event.id, person!.id)).status).toBe(403);
   });
 
+  it("asks before letting in someone whose email belongs to a person who withdrew", async () => {
+    const before = await register(services, cycle.token);
+    await before.send("POST", `/api/pnm/${cycle.id}/status`, { withdrawn: true });
+    await resetSends();
+    const event = await addEvent(chair, slug, cycle.id);
+    await submitAtEvent(new Browser(), event.token);
+    const [person] = await waiting(event.id);
+    const refused = await letIn(chair, event.id, person!.id);
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ code: "withdrawn" });
+    expect(await pnms()).toMatchObject([{ status: "withdrawn", method: null }]);
+
+    const path = `/api/chapters/${slug}/events/${event.id}/waiting/${person!.id}`;
+    expect((await chair.send("POST", path, { rejoin: true })).status).toBe(200);
+    expect(await pnms()).toMatchObject([{ status: "registered", method: "helper" }]);
+  });
+
+  it("still limits sign-ups when no more emails can go out", async () => {
+    await useUpEmails();
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    expect((await submitAtEvent(browser, event.token)).status).toBe(201);
+    expect((await submitAtEvent(browser, event.token)).status).toBe(429);
+
+    await env.DB.prepare(
+      `INSERT INTO pending_registration (id, chapter_id, cycle_id, email, name, photo_id, form_version, answers, event_id, created_at)
+       SELECT p.id || number.value, chapter_id, cycle_id, number.value || email, name, photo_id, form_version, answers, event_id, 1
+       FROM pending_registration p, json_each(?) AS number WHERE event_id = ?`,
+    )
+      .bind(JSON.stringify(Array.from({ length: 499 }, (_, index) => index)), event.id)
+      .run();
+    const full = await submitAtEvent(new Browser(), event.token, { email: "one-more@school.test" });
+    expect(full.status).toBe(503);
+    expect(await count(`photo WHERE chapter_id = '${chapter.id}'`)).toBe(1);
+  });
+
   it("sends another code after the deadline until shortly after check-in closes", async () => {
     await close();
     const event = await addEvent(chair, slug, cycle.id);
