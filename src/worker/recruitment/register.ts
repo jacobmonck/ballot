@@ -27,6 +27,9 @@ import { checkTurnstile } from "./turnstile";
 // The photo plus generous room for the answers.
 const MAX_UPLOAD_BYTES = MAX_PHOTO_BYTES + 500_000;
 
+// Unconfirmed sign-ups one event may hold. A large chapter expects 500 PNMs in a whole cycle.
+const MAX_WAITING = 500;
+
 const details = z.object({
   name: z.string().trim().min(1, "Enter your name.").max(MAX_PERSON_NAME),
   preferredName: z
@@ -128,6 +131,16 @@ apply.post("/:token", async (c) => {
   return holdSubmission(c, cycle, null);
 });
 
+// Sign-ups at an event are kept without an email, so the daily email limit doesn't bound how many are stored.
+async function requireRoom(event: EventRow) {
+  const { waiting } = (await env.DB.prepare("SELECT COUNT(*) AS waiting FROM pending_registration WHERE event_id = ?")
+    .bind(event.id)
+    .first<{ waiting: number }>())!;
+  if (waiting >= MAX_WAITING) {
+    throw new HttpError(503, "busy", "Too many people are signing up right now. Ask someone at the check-in table.");
+  }
+}
+
 // Holds a submission and emails its code. The answer never says whether the email has registered before.
 // At an event, the submission is kept even when the email can't go out, because a helper can let the person in.
 async function holdSubmission(c: Context, cycle: CycleWithChapter, event: EventRow | null): Promise<Response> {
@@ -137,7 +150,8 @@ async function holdSubmission(c: Context, cycle: CycleWithChapter, event: EventR
   const checkedPhoto = await readPhoto(photo);
   await checkTurnstile(data.turnstile, c.req.header("CF-Connecting-IP"));
   const send = sendFor(cycle.chapter_id, data.email, c.req.header("CF-Connecting-IP"), true);
-  const reserved = await reserveSend(send);
+  if (event) await requireRoom(event);
+  const reserved = await reserveSend({ ...send, keepWhenCapped: event !== null });
   if (!(event && reserved === "chapter_cap")) requireSend(reserved);
 
   const photoId = await storePhoto(cycle.chapter_id, checkedPhoto);

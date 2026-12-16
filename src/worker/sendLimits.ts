@@ -32,6 +32,8 @@ export interface Send {
   network?: string;
   // Set when the send counts against the chapter's daily allowance.
   chapterId?: string;
+  // Counts the attempt even when the chapter's allowance is used up, for requests that are kept without an email.
+  keepWhenCapped?: boolean;
 }
 
 interface Limit {
@@ -99,7 +101,7 @@ export async function reserveSend(send: Send): Promise<SendCheck> {
     taken.push(limit);
   }
   if (chapter && !(await take(chapter.scope, chapter.limit, chapter.waitMs))) {
-    await giveBack(taken);
+    if (!send.keepWhenCapped) await giveBack(taken);
     return "chapter_cap";
   }
   return "ok";
