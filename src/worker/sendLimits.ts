@@ -40,12 +40,29 @@ interface Limit {
   waitMs: number;
 }
 
+// One IPv6 customer holds at least a /64, so its addresses count together or the limit means nothing.
+function networkOf(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const [head = "", tail] = ip.split("::");
+  const groups = head.split(":");
+  // Only a shortened address has "::". Its missing groups are zeros.
+  if (tail !== undefined) {
+    const after = tail === "" ? [] : tail.split(":");
+    while (groups.length + after.length < 8) groups.push("0");
+    groups.push(...after);
+  }
+  return groups
+    .slice(0, 4)
+    .map((group) => parseInt(group || "0", 16).toString(16))
+    .join(":");
+}
+
 // Addresses are stored as an HMAC, because this table outlives the registration it counted.
 async function limitsFor({ address, network, chapterId }: Send) {
   const hash = (value: string) => hmac(env.CODE_SECRET, value);
   const limits: Limit[] = [];
   if (network) {
-    const scope = `network:${await hash(`${network} ${address}`)}`;
+    const scope = `network:${await hash(`${networkOf(network)} ${address}`)}`;
     limits.push({ scope, limit: SENDS_PER_NETWORK, waitMs: RESEND_WAIT_MS });
   }
   limits.push({ scope: `email:${await hash(address)}`, limit: SENDS_PER_EMAIL, waitMs: RESEND_WAIT_MS });
