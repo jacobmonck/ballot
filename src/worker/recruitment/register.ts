@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { z } from "zod";
-import type { CodeSent, MyRegistration, PnmStatus, PublicForm } from "../../shared/api";
+import type { CodeSent, MyRegistration, PnmStatus, PublicEvent, PublicForm } from "../../shared/api";
 import {
   type Answers,
   checkAnswers,
@@ -11,12 +11,16 @@ import {
   MAX_PHOTO_BYTES,
   type Question,
 } from "../../shared/registration";
+import { checkInState } from "../../shared/events";
 import { formatZoned } from "../../shared/time";
 import { sha256 } from "../crypto";
 import { emailInput, HttpError, notFound, readJson, readUpload } from "../http";
+import { siteOrigins } from "../origins";
 import { reserveSend } from "../sendLimits";
+import { checkIn, eventTimes, requireCheckInOpen } from "./attendance";
 import { newCode, PNM_COOKIE, requireSend, sendCode, sendFor, sendIfRegistered } from "./codes";
 import { type CycleRow, cycleTimes, latestForm } from "./cycles";
+import { eventByToken } from "./events";
 import { erasePhoto, photoResponse, readPhoto, storePhoto } from "./photos";
 import { checkTurnstile } from "./turnstile";
 
@@ -158,6 +162,35 @@ apply.post("/:token", async (c) => {
   return c.json<CodeSent>({ codeId: code.id }, 201);
 });
 
+// Mounted at /events. What the code by the door opens, for anyone who scans it.
+export const publicEvents = new Hono();
+
+publicEvents.get("/:token", async (c) => {
+  const event = await eventByToken(c.req.param("token"));
+  const cycle = (await env.DB.prepare(`${CYCLE_SQL} WHERE cycle.id = ?`)
+    .bind(event.cycle_id)
+    .first<CycleWithChapter>())!;
+  const info = publicInfo(cycle);
+  const state = checkInState(eventTimes(event), Date.now());
+
+  return c.json<PublicEvent>({
+    ...info,
+    event: {
+      id: event.id,
+      cycleId: event.cycle_id,
+      title: event.title,
+      description: event.description,
+      place: event.place,
+      startsAt: event.starts_at,
+      endsAt: event.ends_at,
+    },
+    checkIn: state,
+    applyUrl: info.cycle.state === "open" ? `${siteOrigins()[0]}/apply/${cycle.apply_token}` : null,
+    form: state === "open" && cycle.closed_at === null ? await latestForm(cycle.id) : null,
+    turnstileSiteKey: env.TURNSTILE_SITE_KEY,
+  });
+});
+
 // Mounted at /pnm. A PNM's own registration, reached with the cookie their code gave them.
 export const mine = new Hono();
 
@@ -188,6 +221,17 @@ async function myRegistration(cycleId: string, token: string | undefined) {
     .first<MyRow>();
   if (!cycle || !pnm) throw signedOut();
   return { cycle, pnm };
+}
+
+async function myEvents(cycleId: string, pnmId: string): Promise<MyRegistration["events"]> {
+  const { results } = await env.DB.prepare(
+    `SELECT event.id, title, description, place, starts_at AS startsAt, ends_at AS endsAt, attendance.at AS checkedInAt
+     FROM event LEFT JOIN attendance ON attendance.event_id = event.id AND attendance.pnm_id = ?
+     WHERE event.cycle_id = ? ORDER BY starts_at, event.created_at`,
+  )
+    .bind(pnmId, cycleId)
+    .all<MyRegistration["events"][number]>();
+  return results;
 }
 
 // Emails a code for coming back on another device. The answer is the same for an email that isn't registered.
@@ -223,6 +267,7 @@ mine.get("/:cycle", async (c) => {
       answers: JSON.parse(pnm.answers) as Answers,
       status: pnm.status,
     },
+    events: await myEvents(cycle.id, pnm.id),
   });
 });
 
@@ -268,6 +313,16 @@ mine.post("/:cycle/status", async (c) => {
     .bind(withdrawn ? "withdrawn" : "registered", Date.now(), pnm.id)
     .run();
   return c.json({ ok: true });
+});
+
+// Here rather than under /events, because the PNM's cookie is only sent to this path.
+mine.post("/:cycle/check-in", async (c) => {
+  const { cycle, pnm } = await myRegistration(c.req.param("cycle"), getCookie(c, PNM_COOKIE));
+  const body = await readJson(c, z.object({ event: z.string().max(64), rejoin: z.boolean().optional() }));
+  const event = await eventByToken(body.event);
+  if (event.cycle_id !== cycle.id) throw notFound();
+  requireCheckInOpen(event);
+  return c.json(await checkIn(event, pnm.id, { method: "code" }, body.rejoin ?? false));
 });
 
 mine.post("/:cycle/sign-out", async (c) => {

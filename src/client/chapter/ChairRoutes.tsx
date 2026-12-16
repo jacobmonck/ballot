@@ -6,6 +6,7 @@ import { CenteredMessage } from "../components/Status";
 import { ApiFailure, change, get, messageOf, queryClient } from "./api";
 import { CyclePage } from "./CyclePage";
 import { Cycles } from "./Cycles";
+import { EventList, EventPage } from "./EventPage";
 import { EventPoster } from "./EventPoster";
 import { Invite, SignIn, signInPath, useMe } from "./SignIn";
 
@@ -18,7 +19,8 @@ export default function ChairRoutes() {
         <Route path="/invite" element={<Invite />} />
         <Route path="/c" element={<Chapters />} />
         <Route path="/c/:slug" element={<ChapterFrame />}>
-          <Route index element={<Cycles />} />
+          <Route index element={<Home />} />
+          <Route path="events/:eventId" element={<EventPage />} />
           <Route path="cycles/:cycleId" element={<CyclePage />} />
           <Route path="cycles/:cycleId/events/:eventId/print" element={<EventPoster />} />
         </Route>
@@ -68,15 +70,22 @@ function Chapters() {
 
 export const useChapter = () => useOutletContext<ChapterInfo>();
 
+// Chairs start at their cycles, and helpers at the events they help with.
+function Home() {
+  return useChapter().roles.includes("chair") ? <Cycles /> : <EventList />;
+}
+
 function ChapterFrame() {
-  const slug = useParams().slug!;
+  const { slug, cycleId } = useParams() as { slug: string; cycleId?: string };
+  const helperPage = cycleId === undefined;
   const { data: chapter, error } = useQuery({
     queryKey: ["chapter", slug],
     queryFn: () => get<ChapterInfo>(`/api/chapters/${slug}`),
   });
   if (error && !chapter) return <LoadError error={error} />;
   if (!chapter) return <CenteredMessage title="Loading" />;
-  if (!chapter.roles.includes("chair")) {
+  // Helpers only get the pages that ask for nothing more. The server refuses the rest either way.
+  if (!chapter.roles.includes("chair") && !(chapter.roles.includes("helper") && helperPage)) {
     return <CenteredMessage title={chapter.name}>There's nothing here for your role yet.</CenteredMessage>;
   }
 

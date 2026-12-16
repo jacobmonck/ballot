@@ -19,7 +19,7 @@ const Pnms = lazy(() => import("./chapter/PnmRoutes"));
 function Elsewhere() {
   const section = useLocation().pathname.split("/")[1]!;
   if (["sign-in", "invite", "c"].includes(section)) return <Chairs />;
-  if (["apply", "me"].includes(section)) return <Pnms />;
+  if (["apply", "me", "e"].includes(section)) return <Pnms />;
   return (
     <CenteredMessage title="Page not found">
       <a className="link" href="/">
@@ -30,7 +30,7 @@ function Elsewhere() {
 }
 
 // Brothers vote at /r, the host runs the room at /host, and the projector shows it at /p.
-// Chairs work under /c, and PNMs register at /apply and come back at /me.
+// Chairs work under /c, and PNMs register at /apply, check in at /e and come back at /me.
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <MotionConfig reducedMotion="user">

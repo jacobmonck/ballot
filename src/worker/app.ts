@@ -1,18 +1,19 @@
 import { env } from "cloudflare:workers";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
-import { type MemberEnv, requireChair, requireMember } from "./auth/guards";
+import { type MemberEnv, requireChair, requireHelper, requireMember } from "./auth/guards";
 import { account } from "./chapters/account";
 import { HttpError, notFound } from "./http";
 import { isTrustedOrigin } from "./origins";
+import { chapterEvents } from "./recruitment/attendance";
 import { codes } from "./recruitment/codes";
 import { cycles } from "./recruitment/cycles";
 import { cycleEvents } from "./recruitment/events";
 import { chapterPhoto, pnms } from "./recruitment/pnms";
-import { apply, mine } from "./recruitment/register";
+import { apply, mine, publicEvents } from "./recruitment/register";
 
 // Routes with accounts and a database. Standalone rooms stay in index.ts and never come through here.
-const APP_ROUTES = /^\/api\/(auth|me|invitations|chapters|apply|codes|pnm)(\/|$)/;
+const APP_ROUTES = /^\/api\/(auth|me|invitations|chapters|apply|events|codes|pnm)(\/|$)/;
 
 export const isAppRoute = (pathname: string) => APP_ROUTES.test(pathname);
 
@@ -37,19 +38,22 @@ app.use(async (c, next) => {
   if (!c.res.headers.has("Cache-Control")) c.header("Cache-Control", "no-store");
 });
 
-for (const path of ["/auth/*", "/apply/*", "/codes/*", "/pnm/*"]) app.use(path, limitPublic);
+for (const path of ["/auth/*", "/apply/*", "/events/*", "/codes/*", "/pnm/*"]) app.use(path, limitPublic);
 
 app.route("/", account);
 app.route("/apply", apply);
+app.route("/events", publicEvents);
 app.route("/codes", codes);
 app.route("/pnm", mine);
 
-// Recruitment data. Everything under a chapter goes through both guards.
+// Recruitment data. Everything under a chapter goes through two guards: membership, then role.
 app.use("/chapters/:chapter/cycles/*", requireMember, requireChair);
-app.use("/chapters/:chapter/photos/*", requireMember, requireChair);
+app.use("/chapters/:chapter/photos/*", requireMember, requireHelper);
+app.use("/chapters/:chapter/events/*", requireMember, requireHelper);
 app.route("/chapters/:chapter/cycles", cycles);
 app.route("/chapters/:chapter/cycles/:cycle/pnms", pnms);
 app.route("/chapters/:chapter/cycles/:cycle/events", cycleEvents);
+app.route("/chapters/:chapter/events", chapterEvents);
 app.get("/chapters/:chapter/photos/:photo", (c) => chapterPhoto(c.get("member"), c.req.param("photo")));
 
 app.notFound((c) => c.json(notFound().body(), 404));

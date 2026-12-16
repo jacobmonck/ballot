@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import type { ChairEvent } from "../../shared/api";
-import { formatZoned } from "../../shared/time";
+import { formatEvent } from "../../shared/time";
 import { CenteredMessage } from "../components/Status";
 import { get } from "./api";
 import { LoadError, useChapter } from "./ChairRoutes";
@@ -35,7 +35,7 @@ export function EventPoster() {
       <article className="mx-auto max-w-xl rounded-2xl bg-white px-8 py-10 text-center text-black print:rounded-none print:py-0">
         <p className="text-2xl font-medium wrap-anywhere">{name}</p>
         <h1 className="mt-2 text-5xl font-bold wrap-anywhere">{event.title}</h1>
-        <p className="mt-3 text-xl">{formatZoned(event.startsAt, timeZone)}</p>
+        <p className="mt-3 text-xl">{formatEvent(event.startsAt, timeZone)}</p>
         <QrCode
           url={event.checkInUrl}
           label={`Check-in code for ${event.title}`}

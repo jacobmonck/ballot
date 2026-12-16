@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
 import type { CodeSent, MyRegistration as Mine } from "../../shared/api";
-import { formatZoned } from "../../shared/time";
+import { formatEvent, formatZoned } from "../../shared/time";
 import { PnmPhoto } from "../components/PnmPhoto";
 import { CenteredMessage } from "../components/Status";
 import { ApiFailure, change, get, messageOf, upload } from "./api";
@@ -79,8 +79,25 @@ function Overview({ cycleId, mine, onEdit }: { cycleId: string; mine: Mine; onEd
         </dl>
       </section>
 
-      {!withdrawn && <p className="mt-5 text-chalk">Events will appear here soon.</p>}
-      <p className="mt-2 text-chalk">
+      {!withdrawn && mine.events.length > 0 && (
+        <section className="panel mt-5 p-5">
+          <h2 className="type-headline">Events</h2>
+          <ul className="mt-3 space-y-4">
+            {mine.events.map(({ id, title, place, description, startsAt, checkedInAt }) => (
+              <li key={id}>
+                <p className="font-medium wrap-anywhere">
+                  {title} {checkedInAt !== null && <span className="type-caption text-brass">You came</span>}
+                </p>
+                <p className="wrap-anywhere text-chalk">
+                  {formatEvent(startsAt, chapter.timeZone)}, {place}
+                </p>
+                {description && <p className="mt-1 wrap-anywhere whitespace-pre-wrap text-chalk">{description}</p>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <p className="mt-5 text-chalk">
         {open
           ? `You can make changes until ${formatZoned(cycle.deadlineAt, chapter.timeZone)}.`
           : `Registration has closed. For changes, email ${chapter.contactEmail}.`}
@@ -196,7 +213,19 @@ function Edit({ cycleId, mine, onDone }: { cycleId: string; mine: Mine; onDone: 
 }
 
 // For another device, or after signing out.
-function ComeBack({ cycleId }: { cycleId: string }) {
+export function ComeBack({
+  cycleId,
+  title = "Your registration",
+  hint = "No email? This address may not be registered.",
+  onVerified,
+  onBack,
+}: {
+  cycleId: string;
+  title?: string;
+  hint?: string;
+  onVerified?: () => Promise<void>;
+  onBack?: () => void;
+}) {
   const client = useQueryClient();
   const [email, setEmail] = useState("");
   const [human, setHuman] = useState<string | null>(null);
@@ -232,17 +261,18 @@ function ComeBack({ cycleId }: { cycleId: string }) {
           }}
           onVerify={async (code) => {
             await change("POST", `/api/codes/${codeId}/verify`, { code });
+            await onVerified?.();
             await client.resetQueries({ queryKey: ["mine", cycleId] });
           }}
         />
-        <p className="mt-8 text-center text-chalk">No email? This address may not be registered.</p>
+        <p className="mt-8 text-center text-chalk">{hint}</p>
       </Narrow>
     );
   }
 
   return (
     <Narrow>
-      <h1 className="type-display">Your registration</h1>
+      <h1 className="type-display">{title}</h1>
       <p className="mt-3 text-lg text-chalk">Enter the email you registered with, and we'll send you a code.</p>
       <form className="mt-8 space-y-5" onSubmit={ask}>
         <Field name="email" label="Email">
@@ -263,6 +293,11 @@ function ComeBack({ cycleId }: { cycleId: string }) {
         <button type="submit" className="btn btn-lg btn-primary w-full" disabled={!human}>
           Send code
         </button>
+        {onBack && (
+          <button type="button" className="link mx-auto block" onClick={onBack}>
+            Back
+          </button>
+        )}
       </form>
     </Narrow>
   );
