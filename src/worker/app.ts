@@ -11,6 +11,7 @@ import { cycles } from "./recruitment/cycles";
 import { cycleEvents } from "./recruitment/events";
 import { chapterPhoto, pnms } from "./recruitment/pnms";
 import { apply, mine, publicEvents } from "./recruitment/register";
+import { rooms } from "./recruitment/roomCopies";
 
 // Routes with accounts and a database. Standalone rooms stay in index.ts and never come through here.
 const APP_ROUTES = /^\/api\/(auth|me|invitations|chapters|apply|events|codes|pnm)(\/|$)/;
@@ -53,6 +54,7 @@ app.use("/chapters/:chapter/events/*", requireMember, requireHelper);
 app.route("/chapters/:chapter/cycles", cycles);
 app.route("/chapters/:chapter/cycles/:cycle/pnms", pnms);
 app.route("/chapters/:chapter/cycles/:cycle/events", cycleEvents);
+app.route("/chapters/:chapter/cycles/:cycle/rooms", rooms);
 app.route("/chapters/:chapter/events", chapterEvents);
 app.get("/chapters/:chapter/photos/:photo", (c) => chapterPhoto(c.get("member"), c.req.param("photo")));
 

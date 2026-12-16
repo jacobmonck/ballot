@@ -79,6 +79,9 @@ const TALLIES_SQL = `
   GROUP BY pnm.id
 `;
 
+// Stands in for someone erased after voting started.
+const REMOVED_NAME = "Removed person";
+
 // Identity rides on the socket so it survives hibernation. Unjoined sockets have no attachment.
 interface Attachment {
   role: Role;
@@ -257,14 +260,72 @@ export class VotingRoom extends DurableObject<Env> {
     );
     if (rowsWritten === 0) return false;
 
+    this.announcePhoto(pnmId, photoUrl);
+    this.keepAlive();
+    return true;
+  }
+
+  private announcePhoto(pnmId: string, photoUrl: string) {
     const { seen } = this.sql.exec<{ seen: number }>("SELECT seen FROM pnm WHERE id = ?", pnmId).one();
     const message: ServerMessage = { type: "pnmPhoto", pnmId, photoUrl };
     // A PNM brothers haven't reached yet stays off their phones, photo included.
     if (seen) this.broadcast(message);
     else this.sendToHosts(message);
+  }
 
-    this.keepAlive();
+  // The next three are for rooms started from a chapter's cycle. Only the Worker can call them, and it checks first
+  // that a chair is asking. Ids are chosen by the Worker, so it can find each PNM again.
+  async loadCopies(pnms: { id: string; name: string; answers: QA[] }[]): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      pnms.forEach(({ id, name, answers }, index) => {
+        this.sql.exec(
+          "INSERT INTO pnm (id, ordinal, name, photo_url, answers) VALUES (?, ?, ?, NULL, ?)",
+          id,
+          index + 1,
+          name,
+          JSON.stringify(answers),
+        );
+      });
+    });
+    this.broadcastSnapshots();
+  }
+
+  // Gives a copied PNM their photo. Returns false if they have one, or have been removed.
+  async attachPhoto(pnmId: string, photoUrl: string): Promise<boolean> {
+    if (!this.roomOrNull()) return false;
+
+    const { rowsWritten } = this.sql.exec(
+      "UPDATE pnm SET photo_url = ? WHERE id = ? AND photo_url IS NULL AND name != ?",
+      photoUrl,
+      pnmId,
+      REMOVED_NAME,
+    );
+    if (rowsWritten === 0) return false;
+    this.announcePhoto(pnmId, photoUrl);
     return true;
+  }
+
+  // Erases one PNM's details. Once voting has started their place and votes stay, so no ranking or Yes count
+  // changes. A room or PNM that is already gone counts as done.
+  async removePnm(pnmId: string): Promise<void> {
+    const room = this.roomOrNull();
+    const row = room && this.sql.exec<PnmRow>("SELECT * FROM pnm WHERE id = ?", pnmId).toArray()[0];
+    if (!row) return;
+
+    const photo = photoKey(row.photo_url ?? "");
+    if (photo) await this.env.PHOTOS.delete(photo);
+
+    this.ctx.storage.transactionSync(() => {
+      if (this.room().phase !== "setup") {
+        this.sql.exec("UPDATE pnm SET name = ?, photo_url = NULL, answers = '[]' WHERE id = ?", REMOVED_NAME, pnmId);
+        return;
+      }
+      this.sql.exec("DELETE FROM pnm WHERE id = ?", pnmId);
+      this.sql.exec("UPDATE pnm SET ordinal = ordinal - 1 WHERE ordinal > ?", row.ordinal);
+      // The class can't be larger than the list.
+      this.sql.exec("UPDATE room SET yes_budget = MIN(yes_budget, (SELECT COUNT(*) FROM pnm))");
+    });
+    this.broadcastSnapshots();
   }
 
   // Accepts a WebSocket for an existing room. Joining happens over the socket.

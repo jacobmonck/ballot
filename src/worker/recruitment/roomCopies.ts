@@ -1,0 +1,172 @@
+import { env } from "cloudflare:workers";
+import { Hono } from "hono";
+import { z } from "zod";
+import type { RoomCopy, RoomStarted } from "../../shared/api";
+import type { QA } from "../../shared/protocol";
+import { type Answers, MAX_PERSON_NAME, type Question } from "../../shared/registration";
+import { auditEntry } from "../audit";
+import type { MemberEnv } from "../auth/guards";
+import { HttpError, notFound, readJson } from "../http";
+import { PHOTO_PATH_PREFIX } from "../photos";
+import { claimRoom } from "../rooms";
+import { findCycle } from "./cycles";
+
+const MAX_ROOM_PNMS = 500;
+const PHOTOS_PER_REQUEST = 10;
+// Filling a room takes seconds. After this long, the request that was doing it has died.
+const FILLING_MS = 60_000;
+
+interface Copied {
+  id: string;
+  name: string;
+  preferred_name: string | null;
+  photo_id: string | null;
+  form_version: number;
+  answers: string;
+}
+
+// The preferred name in brackets, unless that makes it longer than a room shows.
+function roomName({ name, preferred_name }: Copied): string {
+  const both = preferred_name ? `${name} (${preferred_name})` : name;
+  return both.length <= MAX_PERSON_NAME ? both : name;
+}
+
+// Picks the answers brothers may see. A question has to be open to them both now and on the form this person
+// filled in, so neither an answer given in confidence nor one made private since ever reaches a room.
+function openAnswers(forms: Map<number, Question[]>, pnm: Copied): QA[] {
+  const newest = new Map<string, Question>();
+  for (const questions of forms.values()) for (const question of questions) newest.set(question.id, question);
+
+  const answers = JSON.parse(pnm.answers) as Answers;
+  const own = forms.get(pnm.form_version) ?? [];
+  // Answers to questions the chair removed before this version, which the PNM's record still holds.
+  const older = [...newest.values()].filter(({ id }) => !own.some((question) => question.id === id));
+  return [...own, ...older]
+    .filter(({ id, audience }) => audience === "members" && newest.get(id)!.audience === "members")
+    .flatMap(({ id, label }) => (answers[id] ? [{ q: label, a: answers[id] }] : []));
+}
+
+// Mounted at /chapters/:chapter/cycles/:cycle/rooms, for chairs. The rooms themselves are ordinary ones.
+export const rooms = new Hono<MemberEnv>();
+
+rooms.get("/", async (c) => {
+  const cycle = await findCycle(c.get("member"), c.req.param("cycle")!);
+  const { results } = await env.DB.prepare(
+    "SELECT room_code AS code, created_at AS createdAt FROM room_copy WHERE cycle_id = ? ORDER BY created_at DESC",
+  )
+    .bind(cycle.id)
+    .all<RoomCopy>();
+  return c.json(results);
+});
+
+rooms.post("/", async (c) => {
+  const member = c.get("member");
+  const cycle = await findCycle(member, c.req.param("cycle")!);
+  const body = await readJson(c, z.object({ pnmIds: z.array(z.string().max(64)).min(1).max(MAX_ROOM_PNMS) }));
+  const ids = [...new Set(body.pnmIds)];
+
+  const { results: people } = await env.DB.prepare(
+    `SELECT id, name, preferred_name, photo_id, form_version, answers FROM pnm
+     WHERE cycle_id = ? AND status = 'registered' AND id IN (SELECT value FROM json_each(?))
+     ORDER BY name COLLATE NOCASE, id`,
+  )
+    .bind(cycle.id, JSON.stringify(ids))
+    .all<Copied>();
+  if (people.length !== ids.length) {
+    throw new HttpError(400, "bad_request", "Someone you chose has withdrawn or been erased. Check the list again.");
+  }
+  const { results: versions } = await env.DB.prepare(
+    "SELECT version, questions FROM registration_form WHERE cycle_id = ? ORDER BY version",
+  )
+    .bind(cycle.id)
+    .all<{ version: number; questions: string }>();
+  const forms = new Map(versions.map(({ version, questions }) => [version, JSON.parse(questions) as Question[]]));
+
+  const room = await claimRoom(env);
+  if (!room) throw new HttpError(503, "busy", "Couldn't start a room. Try again.");
+  const copies = people.map((pnm) => ({ id: crypto.randomUUID(), pnm }));
+
+  // Written before the room is filled, so there's never a copy that erasing someone can't find.
+  await env.DB.batch([
+    // Left by an expired room that had the same code.
+    env.DB.prepare("DELETE FROM room_copy WHERE room_code = ?").bind(room.code),
+    env.DB.prepare(
+      "INSERT INTO room_copy (room_code, chapter_id, cycle_id, created_by, created_at) VALUES (?, ?, ?, ?, ?)",
+    ).bind(room.code, member.chapter.id, cycle.id, member.membershipId, Date.now()),
+    env.DB.prepare(
+      `INSERT INTO room_copy_pnm (room_code, pnm_id, room_pnm_id)
+       SELECT ?1, value ->> 'pnm', value ->> 'id' FROM json_each(?2)`,
+    ).bind(room.code, JSON.stringify(copies.map(({ id, pnm }) => ({ id, pnm: pnm.id })))),
+    auditEntry(member, "room.create", `${cycle.id}:${room.code}`),
+  ]);
+
+  const stub = env.ROOM.getByName(room.code);
+  await stub.loadCopies(copies.map(({ id, pnm }) => ({ id, name: roomName(pnm), answers: openAnswers(forms, pnm) })));
+
+  // Anyone erased in the meantime comes back out.
+  const { results: linked } = await env.DB.prepare("SELECT pnm_id FROM room_copy_pnm WHERE room_code = ?")
+    .bind(room.code)
+    .all<{ pnm_id: string }>();
+  const still = new Set(linked.map(({ pnm_id }) => pnm_id));
+  for (const { id, pnm } of copies) if (!still.has(pnm.id)) await stub.removePnm(id);
+  await env.DB.prepare("UPDATE room_copy SET loaded_at = ? WHERE room_code = ?").bind(Date.now(), room.code).run();
+
+  const pnmIds = people.filter(({ id, photo_id }) => photo_id && still.has(id)).map(({ id }) => id);
+  return c.json<RoomStarted>({ ...room, pnmIds }, 201);
+});
+
+// Copies a few photos into the room's own storage, which the room empties when it expires.
+rooms.post("/:code/photos", async (c) => {
+  const cycle = await findCycle(c.get("member"), c.req.param("cycle")!);
+  const code = c.req.param("code");
+  const { pnmIds } = await readJson(
+    c,
+    z.object({ pnmIds: z.array(z.string().max(64)).min(1).max(PHOTOS_PER_REQUEST) }),
+  );
+  const copy = await env.DB.prepare("SELECT 1 FROM room_copy WHERE room_code = ? AND cycle_id = ?")
+    .bind(code, cycle.id)
+    .first();
+  if (!copy) throw notFound();
+
+  const { results: photos } = await env.DB.prepare(
+    `SELECT pnm.id, room_pnm_id, r2_key, content_type FROM room_copy_pnm
+     JOIN pnm ON pnm.id = room_copy_pnm.pnm_id JOIN photo ON photo.id = pnm.photo_id
+     WHERE room_code = ? AND pnm.id IN (SELECT value FROM json_each(?))`,
+  )
+    .bind(code, JSON.stringify(pnmIds))
+    .all<{ id: string; room_pnm_id: string; r2_key: string; content_type: string }>();
+
+  const stub = env.ROOM.getByName(code);
+  const failed: string[] = [];
+  for (const { id, room_pnm_id: roomPnmId, r2_key: source, content_type: contentType } of photos) {
+    try {
+      const photo = await env.PHOTOS.get(source);
+      if (!photo) throw new Error("missing file");
+      const key = `${code}/${crypto.randomUUID()}`;
+      await env.PHOTOS.put(key, await photo.arrayBuffer(), { httpMetadata: { contentType } });
+      // Refused when they have one already, or have left the room since.
+      if (!(await stub.attachPhoto(roomPnmId, `${PHOTO_PATH_PREFIX}${key}`))) await env.PHOTOS.delete(key);
+    } catch (error) {
+      console.error("Photo not copied", error instanceof Error ? error.message : "unknown");
+      failed.push(id);
+    }
+  }
+  return c.json({ failed });
+});
+
+// Removes someone from every room they were copied to. Throws if any room couldn't do it, so the caller must not
+// erase them yet. Running it again is safe.
+export async function eraseFromRooms(pnmId: string): Promise<void> {
+  const { results: copies } = await env.DB.prepare(
+    `SELECT room_copy.room_code, room_pnm_id, created_at, loaded_at
+     FROM room_copy_pnm JOIN room_copy ON room_copy.room_code = room_copy_pnm.room_code WHERE pnm_id = ?`,
+  )
+    .bind(pnmId)
+    .all<{ room_code: string; room_pnm_id: string; created_at: number; loaded_at: number | null }>();
+
+  for (const { room_code: code, room_pnm_id: roomPnmId, created_at, loaded_at } of copies) {
+    if (loaded_at === null && created_at > Date.now() - FILLING_MS) throw new Error(`room ${code} is being filled`);
+    await env.ROOM.getByName(code).removePnm(roomPnmId);
+    await env.DB.prepare("DELETE FROM room_copy_pnm WHERE room_code = ? AND pnm_id = ?").bind(code, pnmId).run();
+  }
+}

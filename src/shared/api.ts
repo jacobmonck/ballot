@@ -86,6 +86,19 @@ export interface PnmDetail extends PnmRow {
   attended: { title: string; at: number }[];
 }
 
+// A voting room started from a cycle.
+export interface RoomCopy {
+  code: string;
+  createdAt: number;
+}
+
+export interface RoomStarted {
+  code: string;
+  hostKey: string;
+  // Those whose photos still have to be copied.
+  pnmIds: string[];
+}
+
 export interface ImportSummary {
   added: number;
   existing: number;

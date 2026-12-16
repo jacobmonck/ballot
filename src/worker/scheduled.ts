@@ -1,3 +1,5 @@
+import { eraseFromRooms } from "./recruitment/roomCopies";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PENDING_LIFE_MS = 7 * DAY_MS;
 // Long enough that a photo still being uploaded is never taken for an abandoned one.
@@ -6,19 +8,52 @@ const LOOSE_PHOTO_MS = DAY_MS;
 const PNM_LIFE_MS = 360 * DAY_MS;
 const PHOTO_BATCH = 50;
 const MAX_BATCHES = 40;
+// Each takes a request to a room, and one run may only make so many.
+const MAX_LEAVING = 300;
+const MAX_ROOMS = 200;
+
+// Both dates must be old, so a deadline typed with the wrong year can't erase new registrations.
+const EXPIRED_PNM = `pnm.created_at < ?1
+  AND EXISTS (SELECT 1 FROM cycle WHERE cycle.id = pnm.cycle_id AND cycle.deadline_at < ?1)`;
+
+// Takes people about to be erased out of the voting rooms they were copied to, and forgets rooms that have expired.
+async function leaveRooms(env: Env, erasedBefore: number) {
+  const { results: leaving } = await env.DB.prepare(
+    `SELECT id FROM pnm WHERE ${EXPIRED_PNM}
+       AND EXISTS (SELECT 1 FROM room_copy_pnm WHERE room_copy_pnm.pnm_id = pnm.id) LIMIT ?2`,
+  )
+    .bind(erasedBefore, MAX_LEAVING)
+    .all<{ id: string }>();
+  for (const { id } of leaving) {
+    try {
+      await eraseFromRooms(id);
+    } catch (error) {
+      console.error("Not erased from a room yet", error instanceof Error ? error.message : "unknown");
+    }
+  }
+
+  const { results: rooms } = await env.DB.prepare("SELECT room_code FROM room_copy ORDER BY created_at LIMIT ?")
+    .bind(MAX_ROOMS)
+    .all<{ room_code: string }>();
+  for (const { room_code: code } of rooms) {
+    if (await env.ROOM.getByName(code).exists()) continue;
+    await env.DB.prepare("DELETE FROM room_copy WHERE room_code = ?").bind(code).run();
+  }
+}
 
 // The daily job: erases old registrations, submissions nobody confirmed, photos nothing points to, and expired codes and sign-ins.
 // Every step can be repeated safely, so a run that fails is finished by the next one.
 export async function cleanUp(env: Env, now = Date.now()): Promise<void> {
   const before = (age: number) => now - age;
+  await leaveRooms(env, before(PNM_LIFE_MS));
 
   await env.DB.batch([
     env.DB.prepare("DELETE FROM pnm_code WHERE expires_at < ?").bind(before(DAY_MS)),
     env.DB.prepare("DELETE FROM pending_registration WHERE created_at < ?").bind(before(PENDING_LIFE_MS)),
-    // Both dates must be old, so a deadline typed with the wrong year can't erase new registrations.
+    // Anyone still in a voting room waits for the next run.
     env.DB.prepare(
-      `DELETE FROM pnm WHERE created_at < ?1
-         AND EXISTS (SELECT 1 FROM cycle WHERE cycle.id = pnm.cycle_id AND cycle.deadline_at < ?1)`,
+      `DELETE FROM pnm WHERE ${EXPIRED_PNM}
+         AND NOT EXISTS (SELECT 1 FROM room_copy_pnm WHERE room_copy_pnm.pnm_id = pnm.id)`,
     ).bind(before(PNM_LIFE_MS)),
     env.DB.prepare(
       `DELETE FROM person WHERE user_id IS NULL AND created_at < ?

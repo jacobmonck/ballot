@@ -1,7 +1,7 @@
 import { ROOM_CODE_PATTERN, ROOM_CODE_SOURCE } from "../shared/protocol";
 import { app, isAppRoute } from "./app";
-import { generateKey, generateRoomCode } from "./code";
 import { importPhoto, PHOTO_PATH_PREFIX, servePhoto } from "./photos";
+import { claimRoom } from "./rooms";
 import { cleanUp } from "./scheduled";
 
 export { VotingRoom } from "./room";
@@ -15,8 +15,6 @@ export { VotingRoom } from "./room";
 // Chapters, accounts and registration are in app.ts.
 // Everything else falls through to the static client.
 
-// Tries at drawing an unused code. With 729 million codes, more than one is already rare.
-const MAX_CODE_ATTEMPTS = 8;
 const ROOM_ROUTE = /^\/api\/rooms\/([^/]+)(\/ws)?$/;
 const PHOTO_IMPORT_ROUTE = /^\/api\/rooms\/([^/]+)\/photos\/([0-9a-f-]{36})$/;
 const STORED_PHOTO_ROUTE = new RegExp(`^/photos/(${ROOM_CODE_SOURCE}/[0-9a-f-]{36})$`);
@@ -34,16 +32,9 @@ async function overLimit(limiter: RateLimit, request: Request): Promise<boolean>
   return !(await limiter.limit({ key })).success;
 }
 
-// Codes are random, so a collision just means drawing again.
 async function createRoom(env: Env): Promise<Response> {
-  for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
-    const code = generateRoomCode();
-    const hostKey = generateKey();
-    if (await env.ROOM.getByName(code).claim(code, hostKey, generateKey())) {
-      return json({ code, hostKey }, 201);
-    }
-  }
-  return json({ error: "Could not allocate a room code." }, 503);
+  const room = await claimRoom(env);
+  return room ? json(room, 201) : json({ error: "Could not allocate a room code." }, 503);
 }
 
 // Saves one PNM's Drive photo. The host key comes as a bearer token.
