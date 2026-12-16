@@ -465,8 +465,8 @@ describe("signing up at an event", () => {
     const [crowd, elsewhere] = [new Browser(), new Browser()];
     const signUp = async (browser: Browser, name: string) =>
       (await submitAtEvent(browser, event.token, { email: `${name}@school.test` })).status;
-    const used = (scope: string, sent: number) =>
-      env.DB.prepare("UPDATE send_count SET sent = ? WHERE scope LIKE ?").bind(sent, scope).run();
+    const used = (scope: string, times: number) =>
+      env.DB.prepare("UPDATE send_count SET sent = ? WHERE scope LIKE ?").bind(times, scope).run();
 
     expect(await signUp(crowd, "first")).toBe(201);
     await used(`event:${event.id}:%`, 300);

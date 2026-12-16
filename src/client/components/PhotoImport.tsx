@@ -1,38 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { isDrivePhoto } from "../../shared/csv";
 import type { Pnm } from "../../shared/protocol";
+import { CONCURRENT_PHOTOS, type PhotoFailure, savePhoto } from "../savePhoto";
 import { ProgressBar } from "./ProgressBar";
 
-// Few enough at once that Drive doesn't start refusing them.
-const CONCURRENT_PHOTOS = 4;
-const MAX_TRIES = 3;
-const RETRY_MS = 2_000;
-
-type Failure = "not_shared" | "other";
-
-// Asks the server to copy one PNM's photo, retrying with a longer wait while Drive is busy.
-// Returns null once it's saved, or why it couldn't be.
-async function saveOne(code: string, hostKey: string, pnmId: string): Promise<Failure | null> {
-  for (let attempt = 1; ; attempt++) {
-    let status: string | undefined;
-
-    try {
-      const response = await fetch(`/api/rooms/${code}/photos/${pnmId}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${hostKey}` },
-      });
-      if (response.ok) return null;
-      ({ status } = (await response.json()) as { status?: string });
-    } catch {
-      status = "unavailable";
-    }
-
-    if (status === "not_shared") return "not_shared";
-    if (status !== "unavailable" || attempt === MAX_TRIES) return "other";
-
-    await new Promise((resolve) => setTimeout(resolve, RETRY_MS * attempt));
-  }
-}
+const saveOne = (code: string, hostKey: string, pnmId: string) =>
+  savePhoto(() =>
+    fetch(`/api/rooms/${code}/photos/${pnmId}`, { method: "POST", headers: { Authorization: `Bearer ${hostKey}` } }),
+  );
 
 // Copies Drive photos into the app's own storage once, so a room full of phones never loads from Drive.
 // The list comes from the room, so a reloaded host screen carries on where it stopped.
@@ -40,7 +15,7 @@ export function PhotoImport({ code, hostKey, pnms }: { code: string; hostKey: st
   const pending = pnms.filter(({ photoUrl }) => photoUrl && isDrivePhoto(photoUrl));
   const pendingKey = pending.map(({ id }) => id).join();
   const saved = pnms.filter(({ photoUrl }) => photoUrl?.startsWith("/photos/")).length;
-  const [failures, setFailures] = useState<Record<string, Failure>>({});
+  const [failures, setFailures] = useState<Record<string, PhotoFailure>>({});
   // Bumped by Try again, to queue the failed photos a second time.
   const [round, setRound] = useState(0);
 

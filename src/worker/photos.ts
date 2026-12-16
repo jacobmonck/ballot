@@ -36,7 +36,7 @@ export async function servePhoto(env: Env, key: string): Promise<Response> {
 }
 
 // Fetches a Drive thumbnail, or says why it isn't usable.
-async function download(source: string): Promise<{ bytes: ArrayBuffer; type: string } | PhotoImportResult> {
+export async function downloadPhoto(source: string): Promise<{ bytes: ArrayBuffer; type: string } | PhotoImportResult> {
   const response = await fetch(source);
   if (response.status === 429 || response.status >= 500) return { status: "unavailable" };
 
@@ -60,7 +60,7 @@ export async function importPhoto(
   if (source === "forbidden" || source === "missing") return source;
   if (!isDrivePhoto(source)) return "missing";
 
-  const downloaded = await download(source);
+  const downloaded = await downloadPhoto(source);
   if ("status" in downloaded) return downloaded;
 
   const key = `${code}/${crypto.randomUUID()}`;

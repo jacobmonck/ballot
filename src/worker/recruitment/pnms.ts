@@ -8,6 +8,7 @@ import { auditEntry } from "../audit";
 import { type Member, type MemberEnv, requireFreshSignIn } from "../auth/guards";
 import { notFound } from "../http";
 import { findCycle, latestForm } from "./cycles";
+import { addImportRoutes } from "./importPnms";
 import { photoResponse } from "./photos";
 
 interface Row {
@@ -66,6 +67,8 @@ function toRow({ chapter }: Member, row: Row, firstQuestion: Question | undefine
 
 // Mounted at /cycles/:cycle/pnms, for chairs only.
 export const pnms = new Hono<MemberEnv>();
+
+addImportRoutes(pnms);
 
 pnms.get("/", async (c) => {
   const member = c.get("member");

@@ -86,6 +86,13 @@ export interface PnmDetail extends PnmRow {
   attended: { title: string; at: number }[];
 }
 
+export interface ImportSummary {
+  added: number;
+  existing: number;
+  // One per email. The id is null for someone a preview hasn't saved.
+  people: { email: string; pnmId: string | null; needsPhoto: boolean }[];
+}
+
 export interface PublicForm {
   chapter: { name: string; contactName: string; contactEmail: string; timeZone: string; memberWord: string };
   cycle: { id: string; name: string; opensAt: number; deadlineAt: number; state: CycleState };
