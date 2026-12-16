@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CycleDetail, PnmDetail, PnmRow } from "../src/shared/api";
 import { app } from "../src/worker/app";
 import {
+  addEvent,
   Browser,
   count,
   createChapter,
@@ -21,44 +22,70 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 // Every route that reads or changes one chapter's data. A route missing from here fails the first test.
-type Ids = { slug: string; cycle: string; pnm: string; photo: string };
-const ROUTES: { route: string; method: string; path: (ids: Ids) => string; chairOnly: boolean }[] = [
-  { route: "/:chapter", method: "GET", path: () => "", chairOnly: false },
-  { route: "/:chapter/cycles", method: "GET", path: () => "/cycles", chairOnly: true },
-  { route: "/:chapter/cycles", method: "POST", path: () => "/cycles", chairOnly: true },
-  { route: "/:chapter/cycles/:cycle", method: "GET", path: ({ cycle }) => `/cycles/${cycle}`, chairOnly: true },
-  { route: "/:chapter/cycles/:cycle", method: "PUT", path: ({ cycle }) => `/cycles/${cycle}`, chairOnly: true },
+type Ids = { slug: string; cycle: string; pnm: string; photo: string; event: string };
+// Who may use it: anyone in the chapter, helpers and chairs, or only chairs.
+type Access = "member" | "helper" | "chair";
+const ROUTES: { route: string; method: string; path: (ids: Ids) => string; access: Access }[] = [
+  { route: "/:chapter", method: "GET", path: () => "", access: "member" },
+  { route: "/:chapter/cycles", method: "GET", path: () => "/cycles", access: "chair" },
+  { route: "/:chapter/cycles", method: "POST", path: () => "/cycles", access: "chair" },
+  { route: "/:chapter/cycles/:cycle", method: "GET", path: ({ cycle }) => `/cycles/${cycle}`, access: "chair" },
+  { route: "/:chapter/cycles/:cycle", method: "PUT", path: ({ cycle }) => `/cycles/${cycle}`, access: "chair" },
   {
     route: "/:chapter/cycles/:cycle/form",
     method: "PUT",
     path: ({ cycle }) => `/cycles/${cycle}/form`,
-    chairOnly: true,
+    access: "chair",
   },
   {
     route: "/:chapter/cycles/:cycle/pnms",
     method: "GET",
     path: ({ cycle }) => `/cycles/${cycle}/pnms`,
-    chairOnly: true,
+    access: "chair",
   },
   {
     route: "/:chapter/cycles/:cycle/pnms/export",
     method: "GET",
     path: ({ cycle }) => `/cycles/${cycle}/pnms/export`,
-    chairOnly: true,
+    access: "chair",
   },
   {
     route: "/:chapter/cycles/:cycle/pnms/:pnm",
     method: "GET",
     path: ({ cycle, pnm }) => `/cycles/${cycle}/pnms/${pnm}`,
-    chairOnly: true,
+    access: "chair",
   },
   {
     route: "/:chapter/cycles/:cycle/pnms/:pnm",
     method: "DELETE",
     path: ({ cycle, pnm }) => `/cycles/${cycle}/pnms/${pnm}`,
-    chairOnly: true,
+    access: "chair",
   },
-  { route: "/:chapter/photos/:photo", method: "GET", path: ({ photo }) => `/photos/${photo}`, chairOnly: true },
+  {
+    route: "/:chapter/cycles/:cycle/events",
+    method: "GET",
+    path: ({ cycle }) => `/cycles/${cycle}/events`,
+    access: "chair",
+  },
+  {
+    route: "/:chapter/cycles/:cycle/events",
+    method: "POST",
+    path: ({ cycle }) => `/cycles/${cycle}/events`,
+    access: "chair",
+  },
+  {
+    route: "/:chapter/cycles/:cycle/events/:event",
+    method: "PUT",
+    path: ({ cycle, event }) => `/cycles/${cycle}/events/${event}`,
+    access: "chair",
+  },
+  {
+    route: "/:chapter/cycles/:cycle/events/:event",
+    method: "DELETE",
+    path: ({ cycle, event }) => `/cycles/${cycle}/events/${event}`,
+    access: "chair",
+  },
+  { route: "/:chapter/photos/:photo", method: "GET", path: ({ photo }) => `/photos/${photo}`, access: "chair" },
 ];
 
 // A chapter with a chair, an open cycle and one registered PNM.
@@ -68,7 +95,8 @@ async function chapterWithPnm(slug: string) {
   const cycle = await openCycle(chair, slug);
   const pnmBrowser = await register(services, cycle.token, { email: `pnm@${slug}.test` });
   const [row] = (await (await chair.get(`/api/chapters/${slug}/cycles/${cycle.id}/pnms`)).json()) as PnmRow[];
-  const ids = { slug, cycle: cycle.id, pnm: row!.id, photo: row!.photoUrl!.split("/").at(-1)! };
+  const event = (await addEvent(chair, slug, cycle.id)).id;
+  const ids = { slug, cycle: cycle.id, pnm: row!.id, photo: row!.photoUrl!.split("/").at(-1)!, event };
   return { chapter, chair, cycle, ids, row: row!, pnmBrowser };
 }
 
@@ -97,12 +125,14 @@ describe("tenant isolation", () => {
       expect((await call(new Browser(), "ours", route, ours.ids)).status, `${name} signed out`).toBe(401);
       expect((await call(ours.pnmBrowser, "ours", route, ours.ids)).status, `${name} as a PNM`).toBe(401);
       expect((await call(theirs.chair, "ours", route, ours.ids)).status, `${name} as an outsider`).toBe(404);
-      if (route.chairOnly) {
+      if (route.access === "chair") {
         expect((await call(helper, "ours", route, ours.ids)).status, `${name} as a helper`).toBe(403);
+      }
+      if (route.access !== "member") {
         expect((await call(adminOnly, "ours", route, ours.ids)).status, `${name} as only an admin`).toBe(403);
       }
       // Their ids, through our own chapter's address.
-      if (/:(cycle|photo)/.test(route.route)) {
+      if (/:(cycle|photo|event)/.test(route.route)) {
         expect((await call(ours.chair, "ours", route, theirs.ids)).status, `${name} with their id`).toBe(404);
       }
     }

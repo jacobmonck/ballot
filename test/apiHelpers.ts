@@ -1,7 +1,7 @@
 import { SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
-import type { ChapterRole, CodeSent, CycleDetail, PublicForm } from "../src/shared/api";
+import type { ChairEvent, ChapterRole, CodeSent, CycleDetail, PublicForm } from "../src/shared/api";
 import type { Question } from "../src/shared/registration";
 import { sha256 } from "../src/worker/crypto";
 
@@ -139,6 +139,28 @@ export async function openCycle(chair: Browser, slug: string, times: { opensAt?:
   });
   const detail = (await response.json()) as CycleDetail;
   return { id: detail.cycle.id, token: detail.cycle.applyUrl.split("/").at(-1)!, detail };
+}
+
+const MINUTE_MS = 60_000;
+
+// An event under way, unless told otherwise.
+export async function addEvent(
+  chair: Browser,
+  slug: string,
+  cycleId: string,
+  times: { startsAt?: number; endsAt?: number; title?: string } = {},
+) {
+  const startsAt = times.startsAt ?? Date.now() - 10 * MINUTE_MS;
+  const response = await chair.send("POST", `/api/chapters/${slug}/cycles/${cycleId}/events`, {
+    title: times.title ?? "Meet the Brothers",
+    place: "Union 204",
+    description: "",
+    startsAt,
+    endsAt: times.endsAt ?? startsAt + 120 * MINUTE_MS,
+  });
+  const event = (await response.json()) as ChairEvent;
+  if (!response.ok) throw new Error(`event failed: ${response.status} ${JSON.stringify(event)}`);
+  return { ...event, token: event.checkInUrl.split("/").at(-1)! };
 }
 
 export const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);

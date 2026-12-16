@@ -7,6 +7,7 @@ import { HttpError, notFound } from "./http";
 import { isTrustedOrigin } from "./origins";
 import { codes } from "./recruitment/codes";
 import { cycles } from "./recruitment/cycles";
+import { cycleEvents } from "./recruitment/events";
 import { chapterPhoto, pnms } from "./recruitment/pnms";
 import { apply, mine } from "./recruitment/register";
 
@@ -48,6 +49,7 @@ app.use("/chapters/:chapter/cycles/*", requireMember, requireChair);
 app.use("/chapters/:chapter/photos/*", requireMember, requireChair);
 app.route("/chapters/:chapter/cycles", cycles);
 app.route("/chapters/:chapter/cycles/:cycle/pnms", pnms);
+app.route("/chapters/:chapter/cycles/:cycle/events", cycleEvents);
 app.get("/chapters/:chapter/photos/:photo", (c) => chapterPhoto(c.get("member"), c.req.param("photo")));
 
 app.notFound((c) => c.json(notFound().body(), 404));

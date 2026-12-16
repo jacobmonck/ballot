@@ -44,6 +44,23 @@ export interface CycleDetail {
   emails: { sent: number; cap: number };
 }
 
+export interface EventInfo {
+  id: string;
+  cycleId: string;
+  title: string;
+  description: string;
+  place: string;
+  startsAt: number;
+  endsAt: number;
+  // How many people have checked in.
+  here: number;
+}
+
+export interface ChairEvent extends EventInfo {
+  // What the printed code holds.
+  checkInUrl: string;
+}
+
 export interface PnmRow {
   id: string;
   name: string;

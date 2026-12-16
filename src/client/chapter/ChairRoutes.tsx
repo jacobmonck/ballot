@@ -6,6 +6,7 @@ import { CenteredMessage } from "../components/Status";
 import { ApiFailure, change, get, messageOf, queryClient } from "./api";
 import { CyclePage } from "./CyclePage";
 import { Cycles } from "./Cycles";
+import { EventPoster } from "./EventPoster";
 import { Invite, SignIn, signInPath, useMe } from "./SignIn";
 
 // Pages for people with an account.
@@ -19,6 +20,7 @@ export default function ChairRoutes() {
         <Route path="/c/:slug" element={<ChapterFrame />}>
           <Route index element={<Cycles />} />
           <Route path="cycles/:cycleId" element={<CyclePage />} />
+          <Route path="cycles/:cycleId/events/:eventId/print" element={<EventPoster />} />
         </Route>
         <Route path="*" element={<CenteredMessage title="Page not found" />} />
       </Routes>
@@ -80,7 +82,7 @@ function ChapterFrame() {
 
   return (
     <div className="mx-auto max-w-4xl px-5 py-6 sm:px-8">
-      <header className="flex items-center justify-between gap-4 border-b border-hairline pb-4">
+      <header className="flex items-center justify-between gap-4 border-b border-hairline pb-4 print:hidden">
         <Link to={`/c/${slug}`} className="type-headline truncate">
           {chapter.name}
         </Link>
