@@ -33,6 +33,22 @@ export function formatZoned(at: number, timeZone: string): string {
   return new Intl.DateTimeFormat("en-US", { timeZone, dateStyle: "medium", timeStyle: "short" }).format(at);
 }
 
+// With the weekday, which is how people remember an event.
+export function formatEvent(at: number, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(at);
+}
+
+export function formatTime(at: number, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone, timeStyle: "short" }).format(at);
+}
+
 export function isTimeZone(value: string): boolean {
   try {
     return new Intl.DateTimeFormat("en-US", { timeZone: value }).format(0) !== "";

@@ -85,7 +85,27 @@ const ROUTES: { route: string; method: string; path: (ids: Ids) => string; acces
     path: ({ cycle, event }) => `/cycles/${cycle}/events/${event}`,
     access: "chair",
   },
-  { route: "/:chapter/photos/:photo", method: "GET", path: ({ photo }) => `/photos/${photo}`, access: "chair" },
+  { route: "/:chapter/photos/:photo", method: "GET", path: ({ photo }) => `/photos/${photo}`, access: "helper" },
+  { route: "/:chapter/events", method: "GET", path: () => "/events", access: "helper" },
+  { route: "/:chapter/events/:event", method: "GET", path: ({ event }) => `/events/${event}`, access: "helper" },
+  {
+    route: "/:chapter/events/:event/attendance",
+    method: "GET",
+    path: ({ event }) => `/events/${event}/attendance`,
+    access: "helper",
+  },
+  {
+    route: "/:chapter/events/:event/attendance/:pnm",
+    method: "PUT",
+    path: ({ event, pnm }) => `/events/${event}/attendance/${pnm}`,
+    access: "helper",
+  },
+  {
+    route: "/:chapter/events/:event/attendance/:pnm",
+    method: "DELETE",
+    path: ({ event, pnm }) => `/events/${event}/attendance/${pnm}`,
+    access: "helper",
+  },
 ];
 
 // A chapter with a chair, an open cycle and one registered PNM.

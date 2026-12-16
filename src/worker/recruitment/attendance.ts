@@ -1,0 +1,154 @@
+import { env } from "cloudflare:workers";
+import { type Context, Hono } from "hono";
+import { z } from "zod";
+import type { Attendance, EventInfo, PnmStatus, Roster } from "../../shared/api";
+import { checkInState, helperMayCorrect } from "../../shared/events";
+import { auditEntry } from "../audit";
+import type { Member, MemberEnv } from "../auth/guards";
+import { HttpError, notFound, readJson } from "../http";
+import { type CountedEvent, EVENT_WITH_COUNT, eventInfo, type EventRow, findEvent } from "./events";
+
+type CheckedInBy = { method: "code" } | { method: "helper"; membershipId: string };
+
+export const eventTimes = ({ starts_at: startsAt, ends_at: endsAt }: EventRow) => ({ startsAt, endsAt });
+
+const closed = (message: string) => new HttpError(403, "check_in_closed", message);
+
+export function requireCheckInOpen(event: EventRow) {
+  const state = checkInState(eventTimes(event), Date.now());
+  if (state === "early") throw closed("Check-in hasn't opened yet.");
+  if (state === "over") throw closed("This event is over.");
+}
+
+// What every way of checking in does. Repeating it changes nothing, and someone who withdrew counts as back.
+// `who` is SQL that picks the PNM by the parameter ?1, so a batch can name someone it has only just added.
+export function checkInStatements(
+  event: EventRow,
+  pnm: string,
+  by: CheckedInBy,
+  who = "pnm.id = ?1",
+): D1PreparedStatement[] {
+  const now = Date.now();
+  return [
+    env.DB.prepare(
+      `INSERT INTO attendance (chapter_id, cycle_id, event_id, pnm_id, method, recorded_by, at)
+       SELECT pnm.chapter_id, pnm.cycle_id, ?2, pnm.id, ?3, ?4, ?5 FROM pnm
+       WHERE ${who} AND pnm.cycle_id = ?6
+       ON CONFLICT DO NOTHING`,
+    ).bind(pnm, event.id, by.method, by.method === "helper" ? by.membershipId : null, now, event.cycle_id),
+    env.DB.prepare(
+      `UPDATE pnm SET status = 'registered', updated_at = ?2 WHERE ${who} AND cycle_id = ?3 AND status = 'withdrawn'`,
+    ).bind(pnm, now, event.cycle_id),
+  ];
+}
+
+// Checks one person in and says when they were first checked in.
+export async function checkIn(
+  event: EventRow,
+  pnmId: string,
+  by: CheckedInBy,
+  rejoin: boolean,
+): Promise<{ at: number }> {
+  const pnm = await env.DB.prepare("SELECT status FROM pnm WHERE id = ? AND cycle_id = ?")
+    .bind(pnmId, event.cycle_id)
+    .first<{ status: PnmStatus }>();
+  if (pnm?.status === "withdrawn" && !rejoin) {
+    throw new HttpError(409, "withdrawn", "They withdrew. Checking in registers them again.");
+  }
+
+  if (pnm) await env.DB.batch(checkInStatements(event, pnmId, by));
+  const row = await env.DB.prepare("SELECT at FROM attendance WHERE event_id = ? AND pnm_id = ?")
+    .bind(event.id, pnmId)
+    .first<{ at: number }>();
+  if (!row) throw new HttpError(404, "not_found", "They're no longer registered.");
+  return row;
+}
+
+// Mounted at /chapters/:chapter/events, for helpers and chairs. Nothing here may return an email or an answer.
+export const chapterEvents = new Hono<MemberEnv>();
+
+function requireCorrectable({ roles }: Member, event: EventRow) {
+  if (roles.includes("chair") || helperMayCorrect(eventTimes(event), Date.now())) return;
+  throw closed("Only chairs can change this list now.");
+}
+
+// The event in the route, if this person may change its list at the moment.
+async function correctable(c: Context<MemberEnv>): Promise<{ member: Member; event: EventRow }> {
+  const member = c.get("member");
+  const event = await findEvent(member, c.req.param("event")!);
+  requireCorrectable(member, event);
+  return { member, event };
+}
+
+chapterEvents.get("/", async (c) => {
+  const { results } = await env.DB.prepare(
+    `${EVENT_WITH_COUNT} JOIN cycle ON cycle.id = event.cycle_id
+     WHERE event.chapter_id = ? AND cycle.closed_at IS NULL ORDER BY ABS(starts_at - ?)`,
+  )
+    .bind(c.get("member").chapter.id, Date.now())
+    .all<CountedEvent>();
+  return c.json<EventInfo[]>(results.map(eventInfo));
+});
+
+chapterEvents.get("/:event", async (c) => {
+  const member = c.get("member");
+  const event = await findEvent(member, c.req.param("event"));
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, preferred_name, photo_id, status FROM pnm
+     WHERE chapter_id = ? AND cycle_id = ? ORDER BY name COLLATE NOCASE`,
+  )
+    .bind(member.chapter.id, event.cycle_id)
+    .all<{ id: string; name: string; preferred_name: string | null; photo_id: string | null; status: PnmStatus }>();
+
+  return c.json<Roster>({
+    event: eventInfo(event),
+    people: results.map((row) => ({
+      id: row.id,
+      name: row.name,
+      preferredName: row.preferred_name,
+      photoUrl: row.photo_id && `/api/chapters/${member.chapter.slug}/photos/${row.photo_id}`,
+      status: row.status,
+    })),
+  });
+});
+
+// Asked for every few seconds during an event, so it holds only what changes.
+chapterEvents.get("/:event/attendance", async (c) => {
+  const event = await findEvent(c.get("member"), c.req.param("event"));
+  const { results } = await env.DB.prepare(
+    "SELECT pnm_id AS pnmId, at FROM attendance WHERE event_id = ? ORDER BY at DESC, pnm_id",
+  )
+    .bind(event.id)
+    .all<{ pnmId: string; at: number }>();
+  return c.json<Attendance>({ here: results, waiting: [] });
+});
+
+chapterEvents.put("/:event/attendance/:pnm", async (c) => {
+  const { member, event } = await correctable(c);
+  const { rejoin } = await readJson(c, z.object({ rejoin: z.boolean().optional() }));
+  const by = { method: "helper", membershipId: member.membershipId } as const;
+  return c.json(await checkIn(event, c.req.param("pnm"), by, rejoin ?? false));
+});
+
+chapterEvents.delete("/:event/attendance/:pnm", async (c) => {
+  const { member, event } = await correctable(c);
+  const pnmId = c.req.param("pnm");
+  const listed = await env.DB.prepare("SELECT 1 FROM attendance WHERE event_id = ? AND pnm_id = ?")
+    .bind(event.id, pnmId)
+    .first();
+  // Two helpers undoing the same person both get the result they wanted, and it's logged once.
+  if (listed) {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM attendance WHERE event_id = ? AND pnm_id = ?").bind(event.id, pnmId),
+      auditEntry(member, "attendance.undo", `${event.id}:${pnmId}`),
+    ]);
+  } else if (!(await inCycle(event, pnmId))) throw notFound();
+  return c.body(null, 204);
+});
+
+async function inCycle(event: EventRow, pnmId: string): Promise<boolean> {
+  const row = await env.DB.prepare("SELECT 1 FROM pnm WHERE id = ? AND cycle_id = ?")
+    .bind(pnmId, event.cycle_id)
+    .first();
+  return row !== null;
+}

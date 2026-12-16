@@ -8,6 +8,7 @@ export type AuditAction =
   | "event.create"
   | "event.update"
   | "event.delete"
+  | "attendance.undo"
   | "pnm.export"
   | "pnm.erase";
 

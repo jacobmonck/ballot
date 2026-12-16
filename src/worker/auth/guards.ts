@@ -62,6 +62,14 @@ export const requireChair = createMiddleware<MemberEnv>(async (c, next) => {
   await next();
 });
 
+export const requireHelper = createMiddleware<MemberEnv>(async (c, next) => {
+  const { roles } = c.get("member");
+  if (!roles.includes("helper") && !roles.includes("chair")) {
+    throw new HttpError(403, "forbidden", "Only check-in helpers and chairs can do that.");
+  }
+  await next();
+});
+
 // For actions that would do lasting harm from an unlocked laptop.
 export const requireFreshSignIn = createMiddleware<MemberEnv>(async (c, next) => {
   if (Date.now() - c.get("member").signedInAt > FRESH_MS) {

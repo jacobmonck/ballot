@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { ChairEvent } from "../../shared/api";
-import { formatZoned } from "../../shared/time";
+import { formatEvent } from "../../shared/time";
 import { change, get, messageOf } from "./api";
 import { LoadError, Panel, useChapter } from "./ChairRoutes";
 import { EventFields, type EventInput } from "./EventFields";
@@ -72,7 +72,7 @@ export function Events({ cycleId }: { cycleId: string }) {
               <div className="min-w-0">
                 <h2 className="type-title wrap-anywhere">{event.title}</h2>
                 <p className="wrap-anywhere text-chalk">
-                  {formatZoned(event.startsAt, timeZone)}, {event.place}
+                  {formatEvent(event.startsAt, timeZone)}, {event.place}
                 </p>
               </div>
               <p className="shrink-0 text-right">
@@ -81,7 +81,10 @@ export function Events({ cycleId }: { cycleId: string }) {
               </p>
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
-              <Link className="btn btn-sm btn-primary" to={`/c/${slug}/cycles/${cycleId}/events/${event.id}/print`}>
+              <Link className="btn btn-sm btn-primary" to={`/c/${slug}/events/${event.id}`}>
+                Open list
+              </Link>
+              <Link className="btn btn-sm btn-secondary" to={`/c/${slug}/cycles/${cycleId}/events/${event.id}/print`}>
                 Print code
               </Link>
               <button type="button" className="link" onClick={() => setEditing(event.id)}>

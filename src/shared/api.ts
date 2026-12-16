@@ -1,4 +1,5 @@
 // Responses of the chapter and registration API, shared by the Worker and the client.
+import type { CheckInState } from "./events";
 import type { Answers, Audience, CycleState, Question } from "./registration";
 
 export type ChapterRole = "admin" | "chair" | "helper";
@@ -86,6 +87,37 @@ export interface PublicForm {
   turnstileSiteKey: string;
 }
 
+// What scanning an event's printed code shows, to anyone.
+export interface PublicEvent extends Pick<PublicForm, "chapter" | "cycle" | "turnstileSiteKey"> {
+  event: Omit<EventInfo, "here">;
+  checkIn: CheckInState;
+  // Set while the cycle itself is open.
+  applyUrl: string | null;
+  // Set while check-in is open, when new people may register here whatever the cycle's dates say.
+  form: FormInfo | null;
+}
+
+export interface RosterPerson {
+  id: string;
+  name: string;
+  preferredName: string | null;
+  photoUrl: string | null;
+  status: PnmStatus;
+}
+
+// What helpers see. It never holds emails or answers.
+export interface Roster {
+  event: EventInfo;
+  people: RosterPerson[];
+}
+
+export interface Attendance {
+  // Newest first.
+  here: { pnmId: string; at: number }[];
+  // People who signed up at this event and haven't confirmed their email.
+  waiting: { id: string; name: string }[];
+}
+
 export interface CodeSent {
   codeId: string;
 }
@@ -107,4 +139,5 @@ export interface MyRegistration extends Omit<PublicForm, "turnstileSiteKey"> {
     answers: Answers;
     status: PnmStatus;
   };
+  events: (Omit<EventInfo, "here" | "cycleId"> & { checkedInAt: number | null })[];
 }
