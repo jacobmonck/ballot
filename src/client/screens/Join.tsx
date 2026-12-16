@@ -157,6 +157,10 @@ export function Join() {
             Host this room
           </button>
         )}
+
+        <button type="button" className="link" onClick={() => navigate("/c")}>
+          Chapter sign-in
+        </button>
       </div>
     </main>
   );
