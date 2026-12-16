@@ -148,16 +148,20 @@ pnms.delete("/:pnm", requireFreshSignIn, async (c) => {
   const row = await findPnm(member, c.req.param("cycle")!, c.req.param("pnm"));
   const scope = [row.cycle_id, row.email] as const;
 
-  // Rooms go first. If one fails, nothing has been erased and the chair knows to try again.
+  const stillInRoom = (error: unknown) => {
+    console.error("Not erased from a room", error instanceof Error ? error.message : "unknown");
+    return new HttpError(
+      503,
+      "room_busy",
+      "We couldn't remove them from a voting room, so they aren't erased yet. Try again.",
+    );
+  };
+
+  // Rooms go first, so the chair is never told someone is erased when a room still has them.
   try {
     await eraseFromRooms(row.id);
   } catch (error) {
-    console.error("Not erased from a room", error instanceof Error ? error.message : "unknown");
-    throw new HttpError(
-      503,
-      "room_busy",
-      "We couldn't remove them from a voting room. Nothing is erased yet. Try again.",
-    );
+    throw stillInRoom(error);
   }
 
   const { results: photos } = await env.DB.prepare(
@@ -170,16 +174,22 @@ pnms.delete("/:pnm", requireFreshSignIn, async (c) => {
   // Files go first. If the database step then fails, trying again finishes the job.
   if (photos.length > 0) await env.PHOTOS.delete(photos.map(({ r2_key }) => r2_key));
 
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM pnm_code WHERE cycle_id = ? AND email = ?").bind(...scope),
-    env.DB.prepare("DELETE FROM pending_registration WHERE cycle_id = ? AND email = ?").bind(...scope),
-    env.DB.prepare("DELETE FROM pnm WHERE chapter_id = ? AND id = ?").bind(member.chapter.id, row.id),
-    ...photos.map(({ id }) => env.DB.prepare("DELETE FROM photo WHERE id = ?").bind(id)),
-    env.DB.prepare(
-      "DELETE FROM person WHERE id = ?1 AND user_id IS NULL AND NOT EXISTS (SELECT 1 FROM pnm WHERE person_id = ?1)",
-    ).bind(row.person_id),
-    auditEntry(member, "pnm.erase", row.id),
-  ]);
+  try {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM pnm_code WHERE cycle_id = ? AND email = ?").bind(...scope),
+      env.DB.prepare("DELETE FROM pending_registration WHERE cycle_id = ? AND email = ?").bind(...scope),
+      env.DB.prepare("DELETE FROM pnm WHERE chapter_id = ? AND id = ?").bind(member.chapter.id, row.id),
+      ...photos.map(({ id }) => env.DB.prepare("DELETE FROM photo WHERE id = ?").bind(id)),
+      env.DB.prepare(
+        "DELETE FROM person WHERE id = ?1 AND user_id IS NULL AND NOT EXISTS (SELECT 1 FROM pnm WHERE person_id = ?1)",
+      ).bind(row.person_id),
+      auditEntry(member, "pnm.erase", row.id),
+    ]);
+  } catch (error) {
+    // A room was started with them since. The database refuses, and nothing in this batch is kept.
+    if (error instanceof Error && error.message.includes("FOREIGN KEY")) throw stillInRoom(error);
+    throw error;
+  }
   return c.body(null, 204);
 });
 

@@ -51,7 +51,8 @@ CREATE TABLE room_copy (
 );
 CREATE TABLE room_copy_pnm (
   room_code   TEXT NOT NULL REFERENCES room_copy (room_code) ON DELETE CASCADE,
-  pnm_id      TEXT NOT NULL REFERENCES pnm (id) ON DELETE CASCADE,
+  -- No cascade, so nobody can be erased while a room still has them.
+  pnm_id      TEXT NOT NULL REFERENCES pnm (id),
   room_pnm_id TEXT NOT NULL,
   PRIMARY KEY (room_code, pnm_id)
 );

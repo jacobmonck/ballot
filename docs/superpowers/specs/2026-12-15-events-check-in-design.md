@@ -147,7 +147,7 @@ Before saving, a preview gives the counts: new, already registered, repeated in 
 From the cycle, a chair chooses **Start a voting room**. They see everyone who hasn't withdrawn, with a filter for "came to at least N events" and a checkbox each. Ballot creates an ordinary standalone room and opens its host screen in that browser.
 
 - **Copied:** name, with the preferred name in brackets if there is one, photo, and answers to questions marked for brothers.
-- **Never copied:** email, attendance, and chairs-only answers. A question's audience comes from the newest form version that contains it, so making a question chairs-only also covers older registrations.
+- **Never copied:** email, attendance, and chairs-only answers. A question's audience comes from the newest form version that contains it, so making a question chairs-only also covers older registrations. An answer given while its question was chairs-only stays out too.
 - **Photos** are copied after the room opens, a few per request, with progress. The room needs its own copies because it deletes its photos when it expires.
 - The copy is a snapshot. Later edits don't reach the room. To refresh, start another room.
 - The host key is stored only in that browser, as it is today. The page says to run the vote from that device.
@@ -173,8 +173,8 @@ A new D1 migration, `0003`. Existing migrations aren't edited.
 | `attendance` | `chapter_id`, `cycle_id`, `event_id`, `pnm_id`, `method` (code, helper), `recorded_by`, `at` | Key `(event_id, pnm_id)`. Deleted with its event or PNM |
 | `pnm.unconfirmed` | 0 or 1, default 0 | Set for people imported or let in. Cleared when their email is confirmed |
 | `pending_registration.event_id` | Nullable | Cleared if the event is deleted |
-| `room_copy` | `room_code`, `chapter_id`, `cycle_id`, `created_by`, `created_at` | |
-| `room_copy_pnm` | `room_code`, `pnm_id`, `room_pnm_id` | Deleted with the PNM |
+| `room_copy` | `room_code`, `chapter_id`, `cycle_id`, `created_by`, `created_at`, `loaded_at` | `loaded_at` is set once the room is filled |
+| `room_copy_pnm` | `room_code`, `pnm_id`, `room_pnm_id` | Deleted once the room has removed the PNM, who can't be erased before that |
 
 Keys include the chapter and cycle, so a PNM can't be checked in to another cycle's event. The daily job deletes `room_copy` rows whose room no longer exists.
 

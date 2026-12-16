@@ -35,16 +35,29 @@ function roomName({ name, preferred_name }: Copied): string {
 // filled in, so neither an answer given in confidence nor one made private since ever reaches a room.
 function openAnswers(forms: Map<number, Question[]>, pnm: Copied): QA[] {
   const newest = new Map<string, Question>();
-  for (const questions of forms.values()) for (const question of questions) newest.set(question.id, question);
+  const everPrivate = new Set<string>();
+  for (const questions of forms.values()) {
+    for (const question of questions) {
+      newest.set(question.id, question);
+      if (question.audience !== "members") everPrivate.add(question.id);
+    }
+  }
 
   const answers = JSON.parse(pnm.answers) as Answers;
   const own = forms.get(pnm.form_version) ?? [];
-  // Answers to questions the chair removed before this version, which the PNM's record still holds.
-  const older = [...newest.values()].filter(({ id }) => !own.some((question) => question.id === id));
+  // Answers to questions that have since been removed. Nothing says which version they were given to, so the
+  // question must have been open in all of them.
+  const older = [...newest.values()].filter(
+    ({ id }) => !everPrivate.has(id) && !own.some((question) => question.id === id),
+  );
   return [...own, ...older]
     .filter(({ id, audience }) => audience === "members" && newest.get(id)!.audience === "members")
     .flatMap(({ id, label }) => (answers[id] ? [{ q: label, a: answers[id] }] : []));
 }
+
+// A copied photo's file. Named after the person's id in the room, so it can be deleted even if the room never
+// learned about it.
+const roomPhotoKey = (code: string, roomPnmId: string) => `${code}/${roomPnmId}`;
 
 // Mounted at /chapters/:chapter/cycles/:cycle/rooms, for chairs. The rooms themselves are ordinary ones.
 export const rooms = new Hono<MemberEnv>();
@@ -142,10 +155,14 @@ rooms.post("/:code/photos", async (c) => {
     try {
       const photo = await env.PHOTOS.get(source);
       if (!photo) throw new Error("missing file");
-      const key = `${code}/${crypto.randomUUID()}`;
+      const key = roomPhotoKey(code, roomPnmId);
       await env.PHOTOS.put(key, await photo.arrayBuffer(), { httpMetadata: { contentType } });
-      // Refused when they have one already, or have left the room since.
-      if (!(await stub.attachPhoto(roomPnmId, `${PHOTO_PATH_PREFIX}${key}`))) await env.PHOTOS.delete(key);
+      await stub.attachPhoto(roomPnmId, `${PHOTO_PATH_PREFIX}${key}`);
+      // Erasing deletes this row and then the file, so a file saved too late for that is deleted here.
+      const linked = await env.DB.prepare("SELECT 1 FROM room_copy_pnm WHERE room_code = ? AND pnm_id = ?")
+        .bind(code, id)
+        .first();
+      if (!linked) await env.PHOTOS.delete(key);
     } catch (error) {
       console.error("Photo not copied", error instanceof Error ? error.message : "unknown");
       failed.push(id);
@@ -168,5 +185,15 @@ export async function eraseFromRooms(pnmId: string): Promise<void> {
     if (loaded_at === null && created_at > Date.now() - FILLING_MS) throw new Error(`room ${code} is being filled`);
     await env.ROOM.getByName(code).removePnm(roomPnmId);
     await env.DB.prepare("DELETE FROM room_copy_pnm WHERE room_code = ? AND pnm_id = ?").bind(code, pnmId).run();
+    await env.PHOTOS.delete(roomPhotoKey(code, roomPnmId));
   }
+}
+
+// Forgets a room that has expired, with any photo it never learned about.
+export async function forgetRoom(code: string): Promise<void> {
+  if (await env.ROOM.getByName(code).exists()) return;
+  // A room holds fewer people than one listing returns.
+  const { objects } = await env.PHOTOS.list({ prefix: `${code}/` });
+  if (objects.length > 0) await env.PHOTOS.delete(objects.map(({ key }) => key));
+  await env.DB.prepare("DELETE FROM room_copy WHERE room_code = ?").bind(code).run();
 }
