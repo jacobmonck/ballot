@@ -142,7 +142,7 @@ Set these up once, before the first deploy:
 
 1. Run `bunx wrangler login`, then `bunx wrangler r2 bucket create ballot-photos`.
 2. Run `bunx wrangler d1 create ballot` and put the id it prints in `wrangler.jsonc`, in
-   place of the zeros.
+   place of the one there.
 3. Verify the `EMAIL_FROM` domain in Resend, and create a Turnstile widget for the site.
    Put the widget's site key in `TURNSTILE_SITE_KEY` in `wrangler.jsonc`.
 4. Set each secret with `bunx wrangler secret put NAME`: `BETTER_AUTH_SECRET` and
