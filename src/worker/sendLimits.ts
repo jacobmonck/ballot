@@ -1,0 +1,102 @@
+import { env } from "cloudflare:workers";
+import { hmac } from "./crypto";
+
+// One network may use only half of an email's day, so a stranger can't lock someone out alone.
+const SENDS_PER_EMAIL = 10;
+const SENDS_PER_NETWORK = 5;
+const RESEND_WAIT_MS = 60_000;
+
+export type SendCheck = "ok" | "too_soon" | "too_many" | "chapter_cap";
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+// Counts one send against a limit, in a single statement so parallel requests can't slip past it.
+async function take(scope: string, limit: number, waitMs: number): Promise<boolean> {
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `INSERT INTO send_count (scope, day, sent, last_sent_at) VALUES (?1, ?2, 1, ?3)
+     ON CONFLICT (scope, day) DO UPDATE SET sent = sent + 1, last_sent_at = ?3
+     WHERE sent < ?4 AND last_sent_at <= ?3 - ?5
+     RETURNING sent`,
+  )
+    .bind(scope, today(), now, limit, waitMs)
+    .first();
+  return row !== null;
+}
+
+export interface Send {
+  address: string;
+  // The IP address asking.
+  network?: string;
+  // Set when the send counts against the chapter's daily allowance.
+  chapterId?: string;
+}
+
+interface Limit {
+  scope: string;
+  limit: number;
+  waitMs: number;
+}
+
+// Addresses are stored as an HMAC, because this table outlives the registration it counted.
+async function limitsFor({ address, network, chapterId }: Send) {
+  const hash = (value: string) => hmac(env.CODE_SECRET, value);
+  const limits: Limit[] = [];
+  if (network) {
+    const scope = `network:${await hash(`${network} ${address}`)}`;
+    limits.push({ scope, limit: SENDS_PER_NETWORK, waitMs: RESEND_WAIT_MS });
+  }
+  limits.push({ scope: `email:${await hash(address)}`, limit: SENDS_PER_EMAIL, waitMs: RESEND_WAIT_MS });
+  const chapter: Limit | null = chapterId
+    ? { scope: `chapter:${chapterId}`, limit: Number(env.EMAIL_DAILY_CAP), waitMs: 0 }
+    : null;
+  return { limits, chapter };
+}
+
+async function giveBack(limits: Limit[]) {
+  if (limits.length === 0) return;
+  await env.DB.batch(
+    limits.map(({ scope }) =>
+      env.DB.prepare(
+        "UPDATE send_count SET sent = sent - 1, last_sent_at = 0 WHERE scope = ? AND day = ? AND sent > 0",
+      ).bind(scope, today()),
+    ),
+  );
+}
+
+// Reserves one email, or nothing at all when any limit refuses.
+export async function reserveSend(send: Send): Promise<SendCheck> {
+  const { limits, chapter } = await limitsFor(send);
+  const taken: Limit[] = [];
+
+  for (const limit of limits) {
+    if (!(await take(limit.scope, limit.limit, limit.waitMs))) {
+      await giveBack(taken);
+      const row = await env.DB.prepare("SELECT sent FROM send_count WHERE scope = ? AND day = ?")
+        .bind(limit.scope, today())
+        .first<{ sent: number }>();
+      return (row?.sent ?? 0) >= limit.limit ? "too_many" : "too_soon";
+    }
+    taken.push(limit);
+  }
+  if (chapter && !(await take(chapter.scope, chapter.limit, chapter.waitMs))) {
+    await giveBack(taken);
+    return "chapter_cap";
+  }
+  return "ok";
+}
+
+// For an email that couldn't be sent. Only call it once its code no longer works, or guesses become unlimited.
+export async function releaseSend(send: Send) {
+  const { limits, chapter } = await limitsFor(send);
+  await giveBack(chapter ? [...limits, chapter] : limits);
+}
+
+export async function chapterSendsToday(chapterId: string): Promise<number> {
+  const row = await env.DB.prepare("SELECT sent FROM send_count WHERE scope = ? AND day = ?")
+    .bind(`chapter:${chapterId}`, today())
+    .first<{ sent: number }>();
+  return row?.sent ?? 0;
+}

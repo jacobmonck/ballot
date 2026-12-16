@@ -1,0 +1,205 @@
+import { env, waitUntil } from "cloudflare:workers";
+import { Hono } from "hono";
+import { setCookie } from "hono/cookie";
+import { z } from "zod";
+import type { CodeSent, Verified } from "../../shared/api";
+import { generateKey } from "../code";
+import { hmac, randomCode, sameDigest, sha256 } from "../crypto";
+import { registrationEmail, sendEmail } from "../email";
+import { HttpError, readJson } from "../http";
+import { releaseSend, reserveSend, type Send, type SendCheck } from "../sendLimits";
+
+const CODE_LIFE_MS = 10 * 60 * 1000;
+const MAX_ATTEMPTS = 5;
+// Closing the cycle ends these sooner.
+const PNM_SESSION_MS = 180 * 24 * 60 * 60 * 1000;
+
+export const PNM_COOKIE = "ballot_pnm";
+
+interface CodeRow {
+  id: string;
+  chapter_id: string;
+  cycle_id: string;
+  email: string;
+  pending_id: string | null;
+  code_hash: string;
+  attempts: number;
+  expires_at: number;
+}
+
+interface CodeFor {
+  chapterId: string;
+  cycleId: string;
+  email: string;
+  pendingId: string | null;
+}
+
+const hashCode = (id: string, code: string) => hmac(env.CODE_SECRET, `${id}:${code}`);
+
+// Turns a refused send into the message the PNM sees.
+export function requireSend(check: SendCheck) {
+  if (check === "too_soon") throw new HttpError(429, "too_soon", "Wait a minute before asking for another code.");
+  if (check === "too_many") {
+    throw new HttpError(429, "too_many", "That's the most codes one email can get in a day. Try again tomorrow.");
+  }
+  if (check === "chapter_cap") {
+    throw new HttpError(
+      503,
+      "email_cap",
+      "We can't send more codes today. Try again tomorrow, or contact the chapter.",
+    );
+  }
+}
+
+// Builds the insert for a new code. The caller runs it, so it can share a batch with the submission it belongs to.
+export async function newCode({ chapterId, cycleId, email, pendingId }: CodeFor) {
+  const id = crypto.randomUUID();
+  const code = randomCode();
+  const insert = env.DB.prepare(
+    `INSERT INTO pnm_code (id, chapter_id, cycle_id, email, pending_id, code_hash, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(id, chapterId, cycleId, email, pendingId, await hashCode(id, code), Date.now() + CODE_LIFE_MS);
+  return { id, code, insert };
+}
+
+// Limits are counted per chapter, so codes from one can't use up someone's day at another.
+export const sendFor = (chapterId: string, email: string, network: string | undefined, counted: boolean): Send => ({
+  address: `${chapterId}:${email}`,
+  network,
+  ...(counted && { chapterId }),
+});
+
+async function emailCode(chapterId: string, email: string, code: string) {
+  const chapter = await env.DB.prepare("SELECT name FROM chapter WHERE id = ?")
+    .bind(chapterId)
+    .first<{ name: string }>();
+  await sendEmail({ to: email, ...registrationEmail(chapter!.name, code) });
+}
+
+// Sends a submission's code. If that fails, the code stops working and the send isn't counted.
+export async function sendCode(send: Send, id: string, chapterId: string, email: string, code: string) {
+  try {
+    await emailCode(chapterId, email, code);
+  } catch (error) {
+    console.error("Registration email failed", error instanceof Error ? error.message : "unknown");
+    await env.DB.prepare("UPDATE pnm_code SET attempts = ? WHERE id = ?").bind(MAX_ATTEMPTS, id).run();
+    await releaseSend(send);
+    throw new HttpError(502, "email_failed", "We couldn't send your code. Try again.");
+  }
+}
+
+// Sends a sign-in code only if the email is registered, after the response, so neither the answer nor its
+// timing says which.
+export function sendIfRegistered({ chapterId, cycleId, email }: CodeFor, code: string) {
+  const send = async () => {
+    const registered = await env.DB.prepare(
+      `SELECT 1 FROM pnm JOIN person ON person.id = pnm.person_id
+       WHERE pnm.cycle_id = ? AND person.chapter_id = ? AND person.email = ?`,
+    )
+      .bind(cycleId, chapterId, email)
+      .first();
+    if (registered) await emailCode(chapterId, email, code);
+  };
+  waitUntil(
+    send().catch((error: unknown) => {
+      console.error("Registration email failed", error instanceof Error ? error.message : "unknown");
+    }),
+  );
+}
+
+export const codes = new Hono();
+
+codes.post("/:code/resend", async (c) => {
+  const row = await env.DB.prepare("SELECT * FROM pnm_code WHERE id = ?").bind(c.req.param("code")).first<CodeRow>();
+  if (!row) throw new HttpError(404, "code_expired", "That code has expired. Go back and start again.");
+
+  // A code sent just before the deadline still works, but asking for more can't extend it.
+  if (row.pending_id) {
+    const open = await env.DB.prepare("SELECT 1 FROM cycle WHERE id = ? AND deadline_at > ? AND closed_at IS NULL")
+      .bind(row.cycle_id, Date.now() - CODE_LIFE_MS)
+      .first();
+    if (!open) throw new HttpError(403, "closed", "Registration has closed.");
+  }
+  const send = sendFor(row.chapter_id, row.email, c.req.header("CF-Connecting-IP"), row.pending_id !== null);
+  requireSend(await reserveSend(send));
+
+  const code = randomCode();
+  await env.DB.prepare("UPDATE pnm_code SET code_hash = ?, attempts = 0, expires_at = ? WHERE id = ?")
+    .bind(await hashCode(row.id, code), Date.now() + CODE_LIFE_MS, row.id)
+    .run();
+
+  if (row.pending_id) await sendCode(send, row.id, row.chapter_id, row.email, code);
+  else {
+    const { chapter_id: chapterId, cycle_id: cycleId, email } = row;
+    sendIfRegistered({ chapterId, cycleId, email, pendingId: null }, code);
+  }
+  return c.json<CodeSent>({ codeId: row.id });
+});
+
+// Checks a code. The right one turns a waiting submission into a PNM and signs this browser in.
+codes.post("/:code/verify", async (c) => {
+  const { code } = await readJson(c, z.object({ code: z.string().regex(/^\d{6}$/, "Enter the six digits.") }));
+  const id = c.req.param("code");
+  const now = Date.now();
+
+  // Counted before comparing and in one statement, so parallel guesses can't pass the limit.
+  const row = await env.DB.prepare(
+    "UPDATE pnm_code SET attempts = attempts + 1 WHERE id = ? AND attempts < ? AND expires_at > ? RETURNING *",
+  )
+    .bind(id, MAX_ATTEMPTS, now)
+    .first<CodeRow>();
+  if (!row) throw new HttpError(400, "code_expired", "That code has expired or had too many tries. Send a new one.");
+  if (!sameDigest(await hashCode(id, code), row.code_hash)) {
+    throw new HttpError(400, "wrong_code", "That code isn't right. Check the newest email.");
+  }
+
+  const token = generateKey();
+  const pnmId = crypto.randomUUID();
+  const { chapter_id: chapterId, cycle_id: cycleId, email, pending_id: pendingId } = row;
+
+  const fromPending = pendingId
+    ? [
+        env.DB.prepare(
+          `INSERT INTO person (id, chapter_id, email, email_verified_at, created_at) VALUES (?1, ?2, ?3, ?4, ?4)
+           ON CONFLICT (chapter_id, email) DO UPDATE SET email_verified_at = COALESCE(email_verified_at, ?4)`,
+        ).bind(crypto.randomUUID(), chapterId, email, now),
+        // Someone who already registered keeps that registration, whatever this submission said.
+        env.DB.prepare(
+          `INSERT INTO pnm (id, chapter_id, cycle_id, person_id, name, preferred_name, photo_id, form_version, answers,
+                            created_at, updated_at)
+           SELECT ?1, p.chapter_id, p.cycle_id, person.id, p.name, p.preferred_name, p.photo_id, p.form_version, p.answers,
+                  ?2, ?2
+           FROM pending_registration p
+           JOIN person ON person.chapter_id = p.chapter_id AND person.email = p.email
+           WHERE p.id = ?3
+           ON CONFLICT (cycle_id, person_id) DO NOTHING`,
+        ).bind(pnmId, now, pendingId),
+      ]
+    : [];
+
+  const results = await env.DB.batch<{ pnm_id: string }>([
+    ...fromPending,
+    env.DB.prepare("DELETE FROM pnm_code WHERE id = ?").bind(id),
+    ...(pendingId ? [env.DB.prepare("DELETE FROM pending_registration WHERE id = ?").bind(pendingId)] : []),
+    env.DB.prepare(
+      `INSERT INTO pnm_session (token_hash, chapter_id, cycle_id, pnm_id, expires_at)
+       SELECT ?1, pnm.chapter_id, pnm.cycle_id, pnm.id, ?2
+       FROM pnm JOIN person ON person.chapter_id = pnm.chapter_id AND person.id = pnm.person_id
+       WHERE pnm.cycle_id = ?3 AND person.email = ?4
+       RETURNING pnm_id`,
+    ).bind(await sha256(token), now + PNM_SESSION_MS, cycleId, email),
+  ]);
+
+  const signedInAs = results.at(-1)?.results[0]?.pnm_id;
+  if (!signedInAs) throw new HttpError(400, "code_expired", "That code has expired. Go back and start again.");
+
+  // Only sent to this cycle's own routes, so it can't be mistaken for anything else.
+  setCookie(c, PNM_COOKIE, token, {
+    path: `/api/pnm/${cycleId}`,
+    httpOnly: true,
+    secure: new URL(c.req.url).protocol === "https:",
+    sameSite: "Lax",
+    maxAge: PNM_SESSION_MS / 1000,
+  });
+  return c.json<Verified>({ cycleId, existing: pendingId !== null && signedInAs !== pnmId });
+});
