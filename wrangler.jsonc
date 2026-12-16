@@ -45,10 +45,10 @@
         { "name": "PUBLIC_FORM_LIMIT", "namespace_id": "4203", "simple": { "limit": 300, "period": 60 } },
       ],
       "d1_databases": [
-        { "binding": "DB", "database_name": "ballot-staging", "database_id": "00000000-0000-0000-0000-000000000001" },
+        { "binding": "DB", "database_name": "ballot-staging", "database_id": "08940e19-57ca-47da-baf1-1cc68777b92d" },
       ],
       "vars": {
-        "SITE_ORIGINS": "https://ballot-staging.example.workers.dev",
+        "SITE_ORIGINS": "https://ballot-staging.jakemonck.workers.dev",
         "EMAIL_FROM": "Ballot Staging <staging@mail.monck.dev>",
         "EMAIL_DAILY_CAP": "20",
         "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
