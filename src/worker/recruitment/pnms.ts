@@ -21,10 +21,14 @@ interface Row {
   form_version: number;
   answers: string;
   status: PnmStatus;
+  source: "form" | "import";
+  unconfirmed: number;
+  events: number;
   created_at: number;
 }
 
-const SELECT = `SELECT pnm.*, person.email FROM pnm
+const SELECT = `SELECT pnm.*, person.email,
+    (SELECT COUNT(*) FROM attendance WHERE attendance.pnm_id = pnm.id) AS events FROM pnm
   JOIN person ON person.chapter_id = pnm.chapter_id AND person.id = pnm.person_id`;
 
 async function findPnm({ chapter }: Member, cycleId: string, id: string): Promise<Row> {
@@ -53,6 +57,9 @@ function toRow({ chapter }: Member, row: Row, firstQuestion: Question | undefine
     photoUrl: row.photo_id && `/api/chapters/${chapter.slug}/photos/${row.photo_id}`,
     summary: (firstQuestion && answers[firstQuestion.id]) ?? "",
     status: row.status,
+    events: row.events,
+    imported: row.source === "import",
+    unconfirmed: row.unconfirmed === 1,
     createdAt: row.created_at,
   };
 }
@@ -84,13 +91,22 @@ pnms.get("/export", requireFreshSignIn, async (c) => {
     for (const { id, label } of JSON.parse(questions) as Question[]) columns.set(id, label);
   }
 
+  const { results: events } = await env.DB.prepare(
+    `SELECT title, (SELECT json_group_array(pnm_id) FROM attendance WHERE attendance.event_id = event.id) AS came
+     FROM event WHERE cycle_id = ? ORDER BY starts_at, created_at`,
+  )
+    .bind(cycle.id)
+    .all<{ title: string; came: string }>();
+  const attended = events.map(({ came }) => new Set(JSON.parse(came) as string[]));
+
   const csv = toCsv([
-    ["Registered", "Status", "Name", "Goes by", "Email", ...columns.values()],
+    ["Registered", "Status", "Name", "Goes by", "Email", ...columns.values(), ...events.map(({ title }) => title)],
     ...rows.map((row) => {
       const answers = JSON.parse(row.answers) as Answers;
       const registered = formatZoned(row.created_at, member.chapter.time_zone);
       const own = [...columns.keys()].map((id) => answers[id] ?? "");
-      return [registered, row.status, row.name, row.preferred_name ?? "", row.email, ...own];
+      const came = attended.map((people) => (people.has(row.id) ? "Yes" : "No"));
+      return [registered, row.status, row.name, row.preferred_name ?? "", row.email, ...own, ...came];
     }),
   ]);
 
@@ -107,10 +123,18 @@ pnms.get("/:pnm", async (c) => {
   const questions = JSON.parse(form?.questions ?? "[]") as Question[];
   const answers = JSON.parse(row.answers) as Answers;
 
+  const { results: attended } = await env.DB.prepare(
+    `SELECT title, at FROM attendance JOIN event ON event.id = attendance.event_id
+     WHERE attendance.pnm_id = ? ORDER BY starts_at`,
+  )
+    .bind(row.id)
+    .all<{ title: string; at: number }>();
+
   return c.json<PnmDetail>({
     ...toRow(member, row, questions[0]),
     email: row.email,
     answers: questions.map(({ id, label, audience }) => ({ label, audience, answer: answers[id] ?? "" })),
+    attended,
   });
 });
 

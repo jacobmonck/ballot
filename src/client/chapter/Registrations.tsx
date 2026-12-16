@@ -88,8 +88,17 @@ export function Registrations({ path, cycle, timeZone }: { path: string; cycle: 
                 </span>
                 <span className="block truncate text-chalk">{person.summary}</span>
               </span>
-              <span className={`type-caption shrink-0 ${person.status === "withdrawn" ? "text-alert" : "text-chalk"}`}>
-                {person.status === "withdrawn" ? "Withdrawn" : day.format(person.createdAt)}
+              <span className="type-caption shrink-0 text-right text-chalk">
+                {person.status === "withdrawn" ? (
+                  <span className="text-alert">Withdrawn</span>
+                ) : (
+                  (unconfirmedText(person) ?? day.format(person.createdAt))
+                )}
+                {person.events > 0 && (
+                  <span className="block">
+                    {person.events} {person.events === 1 ? "event" : "events"}
+                  </span>
+                )}
               </span>
             </button>
           </li>
@@ -103,6 +112,9 @@ export function Registrations({ path, cycle, timeZone }: { path: string; cycle: 
     </>
   );
 }
+
+const unconfirmedText = ({ imported, unconfirmed }: PnmRow) =>
+  unconfirmed ? (imported ? "Imported" : "Email not confirmed") : null;
 
 function Detail({
   path,
@@ -146,12 +158,20 @@ function Detail({
       <PnmPhoto name={person.name} url={person.photoUrl} className="aspect-square w-full rounded-2xl text-5xl" />
       <h3 className="type-title mt-4 wrap-anywhere">{person.name}</h3>
       {person.preferredName && <p className="text-chalk">Goes by {person.preferredName}</p>}
-      <p className="wrap-anywhere text-chalk">{person.email}</p>
+      <p className="wrap-anywhere text-chalk">
+        {person.email} {person.unconfirmed && <span className="type-caption text-brass">Not confirmed</span>}
+      </p>
       <p className="type-caption mt-1 text-chalk">
         {person.status === "withdrawn" ? "Withdrawn. Registered" : "Registered"}{" "}
         {formatZoned(person.createdAt, timeZone)}
       </p>
 
+      {person.attended.length > 0 && (
+        <p className="mt-4 wrap-anywhere">
+          <span className="type-caption block text-chalk">Came to</span>
+          {person.attended.map(({ title }) => title).join(", ")}
+        </p>
+      )}
       <dl className="mt-5 space-y-4">
         {person.answers.map(({ label, answer, audience }) => (
           <div key={label}>
