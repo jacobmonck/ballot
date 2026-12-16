@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import type { MyRegistration, PublicEvent } from "../../shared/api";
+import type { MyRegistration, PublicEvent, PublicForm } from "../../shared/api";
 import { formatEvent, formatTime } from "../../shared/time";
 import { PnmPhoto } from "../components/PnmPhoto";
 import { CenteredMessage } from "../components/Status";
 import { ApiFailure, change, get, messageOf } from "./api";
+import { Form } from "./Apply";
 import { ErrorText, Narrow } from "./Field";
 import { ComeBack } from "./MyRegistration";
 
@@ -44,7 +45,9 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
     queryKey: ["mine", cycle.id],
     queryFn: () => get<MyRegistration>(`/api/pnm/${cycle.id}`),
   });
-  const [step, setStep] = useState<"choose" | "return">("choose");
+  const [step, setStep] = useState<"choose" | "return" | "new">("choose");
+  // Held still, so a refresh or the event ending can't take the form away from someone typing.
+  const [signUp, setSignUp] = useState<PublicForm | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -65,6 +68,28 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
     }
     await client.invalidateQueries({ queryKey: ["mine", cycle.id] });
   };
+
+  if (step === "new" && signUp) {
+    return (
+      <Form
+        data={signUp}
+        submitTo={`/api/events/${encodeURIComponent(token)}/register`}
+        atEvent
+        intro={
+          <>
+            Register to check in to {event.title}. It takes about three minutes.{" "}
+            <button type="button" className="link" onClick={() => setStep("return")}>
+              Already registered?
+            </button>
+          </>
+        }
+        onDone={() => {
+          setStep("choose");
+          void client.resetQueries({ queryKey: ["mine", cycle.id] });
+        }}
+      />
+    );
+  }
 
   if (isPending) return <CenteredMessage title="Loading" />;
   const signedOut = mineError instanceof ApiFailure && mineError.status === 401;
@@ -176,10 +201,18 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
       <button type="button" className="btn btn-lg btn-primary w-full" onClick={() => setStep("return")}>
         I've registered
       </button>
-      {data.applyUrl && (
-        <a className="btn btn-lg btn-secondary w-full" href={data.applyUrl}>
+      {data.form && (
+        <button
+          type="button"
+          className="btn btn-lg btn-secondary w-full"
+          onClick={() => {
+            setSignUp({ chapter, cycle, form: data.form!, turnstileSiteKey: data.turnstileSiteKey });
+            setStep("new");
+            window.scrollTo(0, 0);
+          }}
+        >
           I'm new
-        </a>
+        </button>
       )}
     </div>,
   );

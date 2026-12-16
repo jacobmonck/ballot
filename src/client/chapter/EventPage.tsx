@@ -149,6 +149,30 @@ export function EventPage() {
       />
       <ErrorText>{problem}</ErrorText>
 
+      {attendance.waiting.length > 0 && (
+        <section className="panel mt-7 p-5">
+          <h2 className="type-headline">Waiting for a code ({attendance.waiting.length})</h2>
+          <p className="text-chalk">
+            They signed up here but haven't confirmed their email. Let in people you can see.
+          </p>
+          <ul className="mt-2">
+            {attendance.waiting.map(({ id, name }) => (
+              <li key={id} className="flex items-center gap-3.5 py-2">
+                <span className="min-w-0 flex-1 text-[1.0625rem] font-medium wrap-anywhere">{name}</span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary shrink-0"
+                  disabled={busy === id}
+                  onClick={() => void act(id, () => change("POST", `${path}/waiting/${id}`))}
+                >
+                  Let them in
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <People title={`Here (${here.length})`} people={here}>
         {(person) => (
           <>

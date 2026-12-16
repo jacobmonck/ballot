@@ -1,10 +1,21 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Attendance, ChairEvent, EventInfo, MyRegistration, PnmRow, PublicEvent, Roster } from "../src/shared/api";
+import type {
+  Attendance,
+  ChairEvent,
+  EventSignUp,
+  EventInfo,
+  MyRegistration,
+  PnmRow,
+  PublicEvent,
+  Roster,
+  Verified,
+} from "../src/shared/api";
 import { checkInState, helperMayCorrect } from "../src/shared/events";
 import {
   addEvent,
   Browser,
+  codeFor,
   count,
   createChapter,
   fakeServices,
@@ -12,6 +23,8 @@ import {
   openCycle,
   register,
   type Services,
+  submit,
+  submitAtEvent,
 } from "./apiHelpers";
 
 const MINUTE_MS = 60_000;
@@ -233,5 +246,206 @@ describe("checking in", () => {
     const early = await look((await addEvent(chair, slug, cycle.id, { startsAt: Date.now() + HOUR_MS })).token);
     expect(early).toMatchObject({ checkIn: "early", form: null, applyUrl: null });
     expect((await new Browser().get("/api/events/NOPE")).status).toBe(404);
+  });
+});
+
+describe("signing up at an event", () => {
+  const close = () =>
+    env.DB.prepare("UPDATE cycle SET opens_at = 1, deadline_at = 2 WHERE id = ?").bind(cycle.id).run();
+  const enter = async (browser: Browser, codeId: string, email: string) =>
+    browser.send("POST", `/api/codes/${codeId}/verify`, { code: await codeFor(services, email) });
+  const sent = async (response: Response) => (await response.json()) as EventSignUp;
+  const pnms = async () =>
+    (
+      await env.DB.prepare(
+        `SELECT pnm.name, status, source, unconfirmed, method, person.email_verified_at AS verified
+         FROM pnm JOIN person ON person.id = person_id LEFT JOIN attendance ON attendance.pnm_id = pnm.id
+         WHERE pnm.cycle_id = ?`,
+      )
+        .bind(cycle.id)
+        .all<Record<string, string | number | null>>()
+    ).results;
+  const waiting = async (eventId: string) =>
+    ((await (await chair.get(`/api/chapters/${slug}/events/${eventId}/attendance`)).json()) as Attendance).waiting;
+  const letIn = (browser: Browser, eventId: string, pendingId: string) =>
+    browser.send("POST", `/api/chapters/${slug}/events/${eventId}/waiting/${pendingId}`);
+  const resetSends = () => env.DB.prepare("DELETE FROM send_count").run();
+  const useUpEmails = () =>
+    env.DB.prepare("INSERT INTO send_count (scope, day, sent, last_sent_at) VALUES (?, ?, 90, 1)")
+      .bind(`chapter:${chapter.id}`, new Date().toISOString().slice(0, 10))
+      .run();
+
+  it("registers and checks in someone new after the deadline, with one code", async () => {
+    await close();
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    expect((await submit(browser, cycle.token)).status).toBe(403);
+
+    const response = await submitAtEvent(browser, event.token);
+    expect(response.status).toBe(201);
+    const { codeId, emailed } = await sent(response);
+    expect(emailed).toBe(true);
+    const verified = await enter(browser, codeId!, "marcus@school.test");
+    expect(await verified.json()).toEqual<Verified>({ cycleId: cycle.id, existing: false });
+    expect(await pnms()).toMatchObject([{ name: "Marcus Reed", unconfirmed: 0, method: "code" }]);
+    const mine = (await (await browser.get(`/api/pnm/${cycle.id}`)).json()) as MyRegistration;
+    expect(mine.events[0]!.checkedInAt).not.toBeNull();
+  });
+
+  it("is refused outside check-in, and once the cycle is closed for good", async () => {
+    const early = await addEvent(chair, slug, cycle.id, { startsAt: Date.now() + HOUR_MS });
+    const response = await submitAtEvent(new Browser(), early.token);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "check_in_closed" });
+
+    const open = await addEvent(chair, slug, cycle.id);
+    await env.DB.prepare("UPDATE cycle SET closed_at = 1 WHERE id = ?").bind(cycle.id).run();
+    expect((await submitAtEvent(new Browser(), open.token)).status).toBe(403);
+  });
+
+  it("follows an event that moves, even while someone waits for their email", async () => {
+    const move = (eventId: string, startsAt: number) =>
+      chair.send("PUT", `${eventsPath()}/${eventId}`, {
+        title: "Moved",
+        place: "Gym",
+        description: "",
+        startsAt,
+        endsAt: startsAt + HOUR_MS,
+      });
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    const { codeId } = await sent(await submitAtEvent(browser, event.token));
+    await move(event.id, Date.now() - 24 * HOUR_MS);
+    expect((await enter(browser, codeId!, "marcus@school.test")).status).toBe(200);
+    expect(await pnms()).toMatchObject([{ method: "code" }]);
+
+    expect((await submitAtEvent(new Browser(), event.token, { email: "late@school.test" })).status).toBe(403);
+    await move(event.id, Date.now());
+    expect((await submitAtEvent(new Browser(), event.token, { email: "late@school.test" })).status).toBe(201);
+  });
+
+  it("keeps an earlier registration and checks that person in", async () => {
+    const before = await register(services, cycle.token, { name: "First Name" });
+    await before.send("POST", `/api/pnm/${cycle.id}/status`, { withdrawn: true });
+    await resetSends();
+    services.emails.length = 0;
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    const { codeId } = await sent(await submitAtEvent(browser, event.token, { name: "Second Name" }));
+    const verified = await enter(browser, codeId!, "marcus@school.test");
+    expect(await verified.json()).toMatchObject({ existing: true });
+    expect(await pnms()).toMatchObject([{ name: "First Name", status: "registered", method: "code" }]);
+  });
+
+  it("saves the sign-up without a code when the day's emails are used up", async () => {
+    await useUpEmails();
+    const event = await addEvent(chair, slug, cycle.id);
+    const response = await submitAtEvent(new Browser(), event.token);
+    expect(response.status).toBe(201);
+    expect(await response.json()).toEqual({ codeId: null, emailed: false });
+    expect(await count(`pnm_code WHERE cycle_id = '${cycle.id}'`)).toBe(0);
+    expect(await waiting(event.id)).toMatchObject([{ name: "Marcus Reed" }]);
+    // The normal form still refuses, since nobody there could let them in.
+    expect((await submit(new Browser(), cycle.token, { email: "web@school.test" })).status).toBe(503);
+  });
+
+  it("lists someone whose email failed, once, until they are in", async () => {
+    const event = await addEvent(chair, slug, cycle.id);
+    services.failEmail = true;
+    expect(await sent(await submitAtEvent(new Browser(), event.token, { name: "Typo" }))).toMatchObject({
+      emailed: false,
+    });
+    await submitAtEvent(new Browser(), event.token, { name: "Marcus Reed" });
+    const [person, ...others] = await waiting(event.id);
+    expect(person!.name).toBe("Marcus Reed");
+    expect(others).toEqual([]);
+
+    const helper = await (async () => {
+      services.failEmail = false;
+      return member(services, chapter, ["helper"]);
+    })();
+    expect((await letIn(helper, event.id, person!.id)).status).toBe(200);
+    expect(await waiting(event.id)).toEqual([]);
+    expect(await pnms()).toMatchObject([
+      { name: "Marcus Reed", unconfirmed: 1, source: "form", method: "helper", verified: null },
+    ]);
+    expect(await audits("attendance.let_in")).toBe(1);
+  });
+
+  it("still accepts the waiting phone's own code after letting them in", async () => {
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    const { codeId } = await sent(await submitAtEvent(browser, event.token));
+    await letIn(chair, event.id, (await waiting(event.id))[0]!.id);
+    expect((await enter(browser, codeId!, "marcus@school.test")).status).toBe(200);
+    expect((await browser.get(`/api/pnm/${cycle.id}`)).status).toBe(200);
+    expect(await pnms()).toMatchObject([{ name: "Marcus Reed", unconfirmed: 0, method: "helper" }]);
+  });
+
+  it("never shows an email's real owner the details of someone let in with it", async () => {
+    const event = await addEvent(chair, slug, cycle.id);
+    await submitAtEvent(new Browser(), event.token, { name: "Stranger" });
+    await letIn(chair, event.id, (await waiting(event.id))[0]!.id);
+    await resetSends();
+    services.emails.length = 0;
+
+    const owner = new Browser();
+    const asked = await owner.send("POST", `/api/pnm/${cycle.id}/code`, {
+      email: "marcus@school.test",
+      turnstile: "token",
+    });
+    expect(asked.status).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(services.emails).toEqual([]);
+
+    await resetSends();
+    const { codeId } = await sent(await submit(owner, cycle.token, { name: "Real Owner" }));
+    const verified = await enter(owner, codeId!, "marcus@school.test");
+    expect(await verified.json()).toMatchObject({ existing: false });
+    expect(await pnms()).toMatchObject([{ name: "Real Owner", unconfirmed: 0, method: "helper" }]);
+    expect(await (await owner.get(`/api/pnm/${cycle.id}`)).text()).not.toContain("Stranger");
+  });
+
+  it("makes one person when they are let in just as they enter their code", async () => {
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    const { codeId } = await sent(await submitAtEvent(browser, event.token));
+    const [person] = await waiting(event.id);
+    const [, verified] = await Promise.all([
+      letIn(chair, event.id, person!.id),
+      enter(browser, codeId!, "marcus@school.test"),
+    ]);
+    expect(verified.status).toBe(200);
+    expect(await pnms()).toHaveLength(1);
+    expect(await pnms()).toMatchObject([{ unconfirmed: 0 }]);
+  });
+
+  it("only lets in people waiting at that event, while check-in is open", async () => {
+    const event = await addEvent(chair, slug, cycle.id);
+    const other = await addEvent(chair, slug, cycle.id);
+    await submitAtEvent(new Browser(), event.token);
+    const [person] = await waiting(event.id);
+    expect(await waiting(other.id)).toEqual([]);
+    expect((await letIn(chair, other.id, person!.id)).status).toBe(404);
+
+    await env.DB.prepare("UPDATE event SET starts_at = 1, ends_at = 2 WHERE id = ?").bind(event.id).run();
+    expect(await waiting(event.id)).toEqual([]);
+    expect((await letIn(chair, event.id, person!.id)).status).toBe(403);
+  });
+
+  it("sends another code after the deadline until shortly after check-in closes", async () => {
+    await close();
+    const event = await addEvent(chair, slug, cycle.id);
+    const browser = new Browser();
+    const { codeId } = await sent(await submitAtEvent(browser, event.token));
+    const resend = async (endedMinutesAgo: number) => {
+      await resetSends();
+      await env.DB.prepare("UPDATE event SET starts_at = 1, ends_at = ? WHERE id = ?")
+        .bind(Date.now() - endedMinutesAgo * MINUTE_MS, event.id)
+        .run();
+      return (await browser.send("POST", `/api/codes/${codeId}/resend`)).status;
+    };
+    expect(await resend(39)).toBe(200);
+    expect(await resend(41)).toBe(403);
   });
 });

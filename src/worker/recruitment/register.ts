@@ -1,8 +1,8 @@
 import { env } from "cloudflare:workers";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { z } from "zod";
-import type { CodeSent, MyRegistration, PnmStatus, PublicEvent, PublicForm } from "../../shared/api";
+import type { CodeSent, EventSignUp, MyRegistration, PnmStatus, PublicEvent, PublicForm } from "../../shared/api";
 import {
   type Answers,
   checkAnswers,
@@ -20,7 +20,7 @@ import { reserveSend } from "../sendLimits";
 import { checkIn, eventTimes, requireCheckInOpen } from "./attendance";
 import { newCode, PNM_COOKIE, requireSend, sendCode, sendFor, sendIfRegistered } from "./codes";
 import { type CycleRow, cycleTimes, latestForm } from "./cycles";
-import { eventByToken } from "./events";
+import { eventByToken, type EventRow } from "./events";
 import { erasePhoto, photoResponse, readPhoto, storePhoto } from "./photos";
 import { checkTurnstile } from "./turnstile";
 
@@ -122,27 +122,36 @@ apply.get("/:token", async (c) => {
   });
 });
 
-// Holds a submission and emails its code. The answer never says whether the email has registered before.
 apply.post("/:token", async (c) => {
   const cycle = await cycleByToken(c.req.param("token"));
   requireOpen(cycle);
+  return holdSubmission(c, cycle, null);
+});
 
+// Holds a submission and emails its code. The answer never says whether the email has registered before.
+// At an event, the submission is kept even when the email can't go out, because a helper can let the person in.
+async function holdSubmission(c: Context, cycle: CycleWithChapter, event: EventRow | null): Promise<Response> {
   const { data, photo } = await readUpload(c, submission, MAX_UPLOAD_BYTES);
   if (!photo) throw new HttpError(400, "bad_answers", "Add a photo.", { photo: "Add a photo of yourself." });
   const { answers } = await checkForm(cycle.id, data.formVersion, data.answers);
   const checkedPhoto = await readPhoto(photo);
   await checkTurnstile(data.turnstile, c.req.header("CF-Connecting-IP"));
   const send = sendFor(cycle.chapter_id, data.email, c.req.header("CF-Connecting-IP"), true);
-  requireSend(await reserveSend(send));
+  const reserved = await reserveSend(send);
+  if (!(event && reserved === "chapter_cap")) requireSend(reserved);
 
   const photoId = await storePhoto(cycle.chapter_id, checkedPhoto);
   const pendingId = crypto.randomUUID();
-  const code = await newCode({ chapterId: cycle.chapter_id, cycleId: cycle.id, email: data.email, pendingId });
+  // Every code allows five guesses, so none is made unless its email was counted.
+  const code =
+    reserved === "ok"
+      ? await newCode({ chapterId: cycle.chapter_id, cycleId: cycle.id, email: data.email, pendingId })
+      : null;
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO pending_registration (id, chapter_id, cycle_id, email, name, preferred_name, photo_id, form_version,
-                                         answers, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                                         answers, event_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       pendingId,
       cycle.chapter_id,
@@ -153,23 +162,41 @@ apply.post("/:token", async (c) => {
       photoId,
       data.formVersion,
       JSON.stringify(answers),
+      event?.id ?? null,
       Date.now(),
     ),
-    code.insert,
+    ...(code ? [code.insert] : []),
   ]);
+  if (!code) return c.json<EventSignUp>({ codeId: null, emailed: false }, 201);
 
-  await sendCode(send, code.id, cycle.chapter_id, data.email, code.code);
-  return c.json<CodeSent>({ codeId: code.id }, 201);
-});
+  try {
+    await sendCode(send, code.id, cycle.chapter_id, data.email, code.code);
+  } catch (error) {
+    if (!event) throw error;
+    return c.json<EventSignUp>({ codeId: code.id, emailed: false }, 201);
+  }
+  return c.json<CodeSent | EventSignUp>(event ? { codeId: code.id, emailed: true } : { codeId: code.id }, 201);
+}
 
 // Mounted at /events. What the code by the door opens, for anyone who scans it.
 export const publicEvents = new Hono();
 
+async function cycleOf(event: EventRow): Promise<CycleWithChapter> {
+  return (await env.DB.prepare(`${CYCLE_SQL} WHERE cycle.id = ?`).bind(event.cycle_id).first<CycleWithChapter>())!;
+}
+
+// Registers someone new at the door. The event's hours decide, not the cycle's dates.
+publicEvents.post("/:token/register", async (c) => {
+  const event = await eventByToken(c.req.param("token"));
+  const cycle = await cycleOf(event);
+  requireCheckInOpen(event);
+  if (cycle.closed_at !== null) requireOpen(cycle);
+  return holdSubmission(c, cycle, event);
+});
+
 publicEvents.get("/:token", async (c) => {
   const event = await eventByToken(c.req.param("token"));
-  const cycle = (await env.DB.prepare(`${CYCLE_SQL} WHERE cycle.id = ?`)
-    .bind(event.cycle_id)
-    .first<CycleWithChapter>())!;
+  const cycle = await cycleOf(event);
   const info = publicInfo(cycle);
   const state = checkInState(eventTimes(event), Date.now());
 
