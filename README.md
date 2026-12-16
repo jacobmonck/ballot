@@ -110,6 +110,19 @@ bun run preview     # builds the site and serves everything at http://localhost:
 For front-end work, run `bun run dev:worker` and `bun run dev` in two terminals. Vite
 serves the site and proxies `/api` to the Worker. `bun run dev` alone can't reach the API.
 
+Chapter sign-in and registration also need local settings and somewhere for email to land:
+
+```sh
+cp .dev.vars.example .dev.vars
+docker run --rm -p 8025:8025 axllent/mailpit    # read the emails at http://localhost:8025
+bun run operator chapter --slug demo --name "Demo Chapter" --zone America/New_York \
+  --contact "Sam Lee" --contact-email sam@school.test --word brother
+bun run operator invite --slug demo --email chair@school.test --name "Sam Lee" --roles admin,chair
+```
+
+The last command prints the chair's invitation link. If port 8025 is taken, use another one
+and change `MAILPIT_URL` in `.dev.vars`.
+
 To try a full room, paste `docs/sample-pnms.csv` into the host screen, then fill the room with
 fake brothers who vote on whatever is on screen:
 
@@ -125,16 +138,40 @@ Before a change lands: `bun run test`, `bun run typecheck`, `bun run lint` and
 
 ## Deploy
 
-```sh
-bunx wrangler r2 bucket create ballot-photos   # once
-bunx wrangler login
-bun run deploy
-```
+Set these up once, before the first deploy:
+
+1. Run `bunx wrangler login`, then `bunx wrangler r2 bucket create ballot-photos`.
+2. Run `bunx wrangler d1 create ballot` and put the id it prints in `wrangler.jsonc`, in
+   place of the zeros.
+3. Verify the `EMAIL_FROM` domain in Resend, and create a Turnstile widget for the site.
+   Put the widget's site key in `TURNSTILE_SITE_KEY` in `wrangler.jsonc`.
+4. Set each secret with `bunx wrangler secret put NAME`: `BETTER_AUTH_SECRET` and
+   `CODE_SECRET` (a different `openssl rand -base64 32` for each), `RESEND_API_KEY` and
+   `TURNSTILE_SECRET`.
+
+`bun run deploy` applies any new database migrations, then deploys. Staging works the same
+way with its own database, bucket and secrets: add `--env staging` to each command and use
+`bun run deploy:staging`. Set `EMAIL_ALLOWLIST` there so it can only email you.
 
 Pushing to `master` deploys automatically once tests and typecheck pass. GitHub needs a
-`CLOUDFLARE_API_TOKEN` secret in its `production` environment, which only allows
-`master`, and a `CLOUDFLARE_ACCOUNT_ID` repository variable. Pull requests run the same
+`CLOUDFLARE_API_TOKEN` secret that can edit Workers, R2 and D1 in its `production`
+environment, which only allows `master`, and a `CLOUDFLARE_ACCOUNT_ID` repository variable. Pull requests run the same
 checks without deploying. To roll back, run `bunx wrangler rollback` or revert the commit.
+
+## Registering PNMs
+
+A chapter can collect registrations in Ballot instead of a Google Form. Chapters and their
+first chairs are added with `bun run operator`; add `--production` to use the live database.
+
+1. Open the invitation link and sign in with the emailed code.
+2. Create a cycle with its opening time and deadline, then edit the questions under **Form**.
+   Questions marked **Only chairs** are hidden from everyone else.
+3. Share the link or QR code under **Share and dates**.
+4. PNMs fill in the form, add a photo and enter a code sent to their email. They can come
+   back to edit or withdraw.
+5. See everyone under **Registrations**, and choose **Download CSV** for a file.
+
+Registrations don't flow into a voting room yet.
 
 ## Running a voting night
 
