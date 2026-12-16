@@ -9,6 +9,7 @@ import { CodeStep } from "./CodeStep";
 import { ErrorText, Narrow } from "./Field";
 import { emptyDraft, focusProblem, type PersonDraft, PersonFields } from "./PersonFields";
 import { Turnstile } from "./Turnstile";
+import { readWaitingCode, type WaitingCode, writeWaitingCode } from "./waitingCode";
 
 // Kept in this tab only, so a dropped connection or a reload doesn't lose the answers.
 function readDraft(key: string): PersonDraft {
@@ -50,7 +51,9 @@ export function Apply() {
   if (!data) return <CenteredMessage title="Loading" />;
 
   const { chapter, cycle } = data;
-  if (cycle.state !== "open") {
+  const submitTo = `/api/apply/${encodeURIComponent(token)}`;
+  // A code sent just before the deadline still works.
+  if (cycle.state !== "open" && !readWaitingCode(submitTo)) {
     return (
       <CenteredMessage title={cycle.state === "upcoming" ? "Not open yet" : "Registration is closed"}>
         {cycle.state === "upcoming"
@@ -66,7 +69,7 @@ export function Apply() {
   return (
     <Form
       data={data}
-      submitTo={`/api/apply/${encodeURIComponent(token)}`}
+      submitTo={submitTo}
       intro={
         <>
           Register by {formatZoned(cycle.deadlineAt, chapter.timeZone)}. It takes about three minutes.{" "}
@@ -102,8 +105,11 @@ export function Form({
   const [busy, setBusy] = useState(false);
   const [human, setHuman] = useState<string | null>(null);
   const [round, setRound] = useState(0);
-  const [codeId, setCodeId] = useState<string | null>(null);
-  const [unsent, setUnsent] = useState(false);
+  const [waiting, setWaiting] = useState(() => readWaitingCode(submitTo));
+  const wait = (next: WaitingCode | null) => {
+    writeWaitingCode(submitTo, next);
+    setWaiting(next);
+  };
 
   useEffect(() => writeDraft(draftKey, draft), [draftKey, draft]);
   useEffect(() => {
@@ -125,8 +131,7 @@ export function Form({
     try {
       const body = { ...draft, formVersion: form.version, turnstile: human };
       const sent = await upload<CodeSent | EventSignUp>("POST", submitTo, body, photo);
-      if ("emailed" in sent && !sent.emailed) setUnsent(true);
-      else setCodeId(sent.codeId);
+      wait({ email: draft.email.trim(), codeId: "emailed" in sent && !sent.emailed ? null : sent.codeId });
       window.scrollTo(0, 0);
     } catch (failure) {
       setError(messageOf(failure));
@@ -140,7 +145,7 @@ export function Form({
     }
   };
 
-  if (unsent) {
+  if (waiting && !waiting.codeId) {
     return (
       <Narrow>
         <h1 className="type-display">Ask someone to let you in</h1>
@@ -148,25 +153,27 @@ export function Form({
           We saved your details but couldn't email you a code. Show this to someone at the check-in table, and they'll
           find {draft.name.trim()} on their list.
         </p>
-        <button type="button" className="link mt-8" onClick={() => setUnsent(false)}>
+        <button type="button" className="link mt-8" onClick={() => wait(null)}>
           Back to the form
         </button>
       </Narrow>
     );
   }
 
-  if (codeId) {
+  if (waiting) {
     return (
       <Narrow>
         <CodeStep
-          email={draft.email.trim()}
-          onBack={() => setCodeId(null)}
+          email={waiting.email}
+          onBack={() => wait(null)}
           onResend={async () => {
-            await change("POST", `/api/codes/${codeId}/resend`);
+            await change("POST", `/api/codes/${waiting.codeId}/resend`);
+            wait(waiting);
           }}
           onVerify={async (code) => {
-            const verified = await change<Verified>("POST", `/api/codes/${codeId}/verify`, { code });
+            const verified = await change<Verified>("POST", `/api/codes/${waiting.codeId}/verify`, { code });
             writeDraft(draftKey, null);
+            writeWaitingCode(submitTo, null);
             onDone(verified);
           }}
         />

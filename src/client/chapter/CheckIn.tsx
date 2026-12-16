@@ -9,6 +9,7 @@ import { ApiFailure, change, get, messageOf } from "./api";
 import { Form } from "./Apply";
 import { ErrorText, Narrow } from "./Field";
 import { ComeBack } from "./MyRegistration";
+import { readWaitingCode } from "./waitingCode";
 
 // So a page opened early turns into a check-in page by itself.
 const REFRESH_MS = 30_000;
@@ -45,9 +46,19 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
     queryKey: ["mine", cycle.id],
     queryFn: () => get<MyRegistration>(`/api/pnm/${cycle.id}`),
   });
-  const [step, setStep] = useState<"choose" | "return" | "new">("choose");
+  const submitTo = `/api/events/${encodeURIComponent(token)}/register`;
+  // After a reload, anyone with a code to enter goes back to entering it.
+  const [step, setStep] = useState<"choose" | "return" | "new">(() =>
+    readWaitingCode(submitTo) ? "new" : readWaitingCode(cycle.id) ? "return" : "choose",
+  );
   // Held still, so a refresh or the event ending can't take the form away from someone typing.
-  const [signUp, setSignUp] = useState<PublicForm | null>(null);
+  const formNow = {
+    chapter,
+    cycle,
+    form: data.form ?? { version: 0, questions: [] },
+    turnstileSiteKey: data.turnstileSiteKey,
+  };
+  const [signUp, setSignUp] = useState<PublicForm>(formNow);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -69,11 +80,11 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
     await client.invalidateQueries({ queryKey: ["mine", cycle.id] });
   };
 
-  if (step === "new" && signUp) {
+  if (step === "new") {
     return (
       <Form
         data={signUp}
-        submitTo={`/api/events/${encodeURIComponent(token)}/register`}
+        submitTo={submitTo}
         atEvent
         intro={
           <>
@@ -189,7 +200,7 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
       <ComeBack
         cycleId={cycle.id}
         title="Check in"
-        hint="No email? This address may not be registered. Go back and choose I'm new, or ask someone at the check-in table."
+        hint="No email? Someone at the check-in table can check you in. If you never registered, go back and choose I'm new."
         onVerified={() => checkIn()}
         onBack={() => setStep("choose")}
       />
@@ -206,7 +217,7 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
           type="button"
           className="btn btn-lg btn-secondary w-full"
           onClick={() => {
-            setSignUp({ chapter, cycle, form: data.form!, turnstileSiteKey: data.turnstileSiteKey });
+            setSignUp(formNow);
             setStep("new");
             window.scrollTo(0, 0);
           }}

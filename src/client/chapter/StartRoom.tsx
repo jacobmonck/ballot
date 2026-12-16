@@ -160,7 +160,12 @@ export function StartRoom({
                   setLeft(next);
                 }}
               />
-              <PnmPhoto name={person.name} url={person.photoUrl} className="size-10 shrink-0 rounded-full text-sm" />
+              <PnmPhoto
+                name={person.name}
+                url={person.photoUrl}
+                lazy
+                className="size-10 shrink-0 rounded-full text-sm"
+              />
               <span className="min-w-0 flex-1 truncate">{person.name}</span>
               <span className="type-caption shrink-0 text-chalk">
                 {person.events} {person.events === 1 ? "event" : "events"}

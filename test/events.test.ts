@@ -12,6 +12,8 @@ import type {
   Verified,
 } from "../src/shared/api";
 import { checkInState, helperMayCorrect } from "../src/shared/events";
+import { hereStatement, waitingStatement } from "../src/worker/recruitment/attendance";
+import type { EventRow } from "../src/worker/recruitment/events";
 import {
   addEvent,
   Browser,
@@ -335,6 +337,46 @@ describe("signing up at an event", () => {
     const verified = await enter(browser, codeId!, "marcus@school.test");
     expect(await verified.json()).toMatchObject({ existing: true });
     expect(await pnms()).toMatchObject([{ name: "First Name", status: "registered", method: "code" }]);
+  });
+
+  it("reads few rows each time a busy event's list is refreshed", async () => {
+    const { id } = await addEvent(chair, slug, cycle.id);
+    const event = (await env.DB.prepare("SELECT * FROM event WHERE id = ?").bind(id).first<EventRow>())!;
+    // 200 people here, 60 of them let in by a helper, and 30 more waiting.
+    const numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)";
+    const add = (total: number, sql: string) =>
+      env.DB.prepare(sql.replace("SELECT", `${numbers} SELECT`)).bind(total, chapter.id, cycle.id, id);
+    const key = (name: string) => `'${name}-' || ?4 || i`;
+    await env.DB.prepare(
+      "INSERT INTO photo (id, chapter_id, r2_key, content_type, created_at) VALUES (?1, ?2, ?1, 'image/jpeg', 1)",
+    )
+      .bind(`photo-${id}`, chapter.id)
+      .run();
+    await env.DB.batch([
+      add(
+        200,
+        `INSERT INTO person (id, chapter_id, email, created_at) SELECT ${key("p")}, ?2, i || '@busy.test', ?3 IS NOT ?4 FROM n`,
+      ),
+      add(
+        200,
+        `INSERT INTO pnm (id, chapter_id, cycle_id, person_id, name, form_version, answers, created_at, updated_at)
+                SELECT ${key("n")}, ?2, ?3, ${key("p")}, 'Someone', 1, '{}', 1, 1 FROM n`,
+      ),
+      add(
+        200,
+        `INSERT INTO attendance (chapter_id, cycle_id, event_id, pnm_id, method, at)
+                SELECT ?2, ?3, ?4, ${key("n")}, 'code', i FROM n`,
+      ),
+      add(
+        90,
+        `INSERT INTO pending_registration (id, chapter_id, cycle_id, event_id, email, name, form_version, answers, photo_id, created_at)
+               SELECT ${key("w")}, ?2, ?3, ?4, (i + 140) || '@busy.test', 'Someone', 1, '{}', 'photo-' || ?4, i FROM n`,
+      ),
+    ]);
+
+    const [here, unconfirmed] = [await hereStatement(event).all(), await waitingStatement(event).all()];
+    expect([here.results.length, unconfirmed.results.length]).toEqual([200, 30]);
+    expect(here.meta.rows_read + unconfirmed.meta.rows_read).toBeLessThan(1_000);
   });
 
   it("saves the sign-up without a code when the day's emails are used up", async () => {

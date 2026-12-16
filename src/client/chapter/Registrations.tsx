@@ -134,7 +134,12 @@ export function Registrations({
               className="flex w-full items-center gap-3.5 rounded-2xl px-2 py-2.5 text-left transition-colors hover:bg-ivory/5 active:bg-ivory/10"
               onClick={() => setOpenId(person.id)}
             >
-              <PnmPhoto name={person.name} url={person.photoUrl} className="size-12 shrink-0 rounded-full text-sm" />
+              <PnmPhoto
+                name={person.name}
+                url={person.photoUrl}
+                lazy
+                className="size-12 shrink-0 rounded-full text-sm"
+              />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[1.0625rem] font-medium">
                   {person.name}

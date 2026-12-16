@@ -28,14 +28,14 @@ CREATE TABLE attendance (
   FOREIGN KEY (chapter_id, cycle_id, event_id) REFERENCES event (chapter_id, cycle_id, id) ON DELETE CASCADE,
   FOREIGN KEY (chapter_id, cycle_id, pnm_id) REFERENCES pnm (chapter_id, cycle_id, id) ON DELETE CASCADE,
   FOREIGN KEY (chapter_id, recorded_by) REFERENCES membership (chapter_id, id)
-);
+) WITHOUT ROWID; -- Read every few seconds during an event, and this halves the rows read.
 CREATE INDEX idx_attendance_pnm ON attendance (pnm_id);
 
 -- Set for people imported, or let in at the door, until they confirm their email.
 ALTER TABLE pnm ADD COLUMN unconfirmed INTEGER NOT NULL DEFAULT 0 CHECK (unconfirmed IN (0, 1));
 -- The event someone signed up at, so confirming their email also checks them in.
 ALTER TABLE pending_registration ADD COLUMN event_id TEXT REFERENCES event (id) ON DELETE SET NULL;
-CREATE INDEX idx_pending_event ON pending_registration (event_id);
+CREATE INDEX idx_pending_event ON pending_registration (event_id, email, created_at);
 
 -- Which rooms hold a copy of a PNM, so erasing reaches them. The id is the one used inside the room.
 CREATE TABLE room_copy (

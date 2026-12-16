@@ -6,7 +6,7 @@ import { checkInState, helperMayCorrect } from "../../shared/events";
 import { auditEntry } from "../audit";
 import type { Member, MemberEnv } from "../auth/guards";
 import { HttpError, notFound, readJson } from "../http";
-import { type CountedEvent, EVENT_WITH_COUNT, eventInfo, type EventRow, findEvent } from "./events";
+import { type CountedEvent, EVENT_WITH_COUNT, eventInfo, type EventRow, findCountedEvent, findEvent } from "./events";
 
 type CheckedInBy = { method: "code" } | { method: "helper"; membershipId: string };
 
@@ -101,7 +101,7 @@ chapterEvents.get("/", async (c) => {
 
 chapterEvents.get("/:event", async (c) => {
   const member = c.get("member");
-  const event = await findEvent(member, c.req.param("event"));
+  const event = await findCountedEvent(member, c.req.param("event"));
   const { results } = await env.DB.prepare(
     `SELECT id, name, preferred_name, photo_id, status FROM pnm
      WHERE chapter_id = ? AND cycle_id = ? ORDER BY name COLLATE NOCASE`,
@@ -124,12 +124,10 @@ chapterEvents.get("/:event", async (c) => {
 // Asked for every few seconds during an event, so it holds only what changes.
 chapterEvents.get("/:event/attendance", async (c) => {
   const event = await findEvent(c.get("member"), c.req.param("event"));
-  const { results } = await env.DB.prepare(
-    "SELECT pnm_id AS pnmId, at FROM attendance WHERE event_id = ? ORDER BY at DESC, pnm_id",
-  )
-    .bind(event.id)
-    .all<{ pnmId: string; at: number }>();
-  return c.json<Attendance>({ here: results, waiting: await waitingAt(event) });
+  const { results: here } = await hereStatement(event).all<Attendance["here"][number]>();
+  if (checkInState(eventTimes(event), Date.now()) !== "open") return c.json<Attendance>({ here, waiting: [] });
+  const { results: waiting } = await waitingStatement(event).all<Attendance["waiting"][number]>();
+  return c.json<Attendance>({ here, waiting });
 });
 
 chapterEvents.put("/:event/attendance/:pnm", async (c) => {
@@ -162,23 +160,26 @@ async function inCycle(event: EventRow, pnmId: string): Promise<boolean> {
   return row !== null;
 }
 
+// These two run every few seconds on every helper's phone, and D1 charges for each row they read.
+export const hereStatement = (event: EventRow) =>
+  env.DB.prepare("SELECT pnm_id AS pnmId, at FROM attendance WHERE event_id = ? ORDER BY at DESC, pnm_id").bind(
+    event.id,
+  );
+
 // People who signed up at this event and haven't entered their code. Someone who tried twice is listed once.
-async function waitingAt(event: EventRow): Promise<Attendance["waiting"]> {
-  if (checkInState(eventTimes(event), Date.now()) !== "open") return [];
-  const { results } = await env.DB.prepare(
+export const waitingStatement = (event: EventRow) =>
+  env.DB.prepare(
     `SELECT p.id, p.name FROM pending_registration p
      WHERE p.event_id = ?1
        AND NOT EXISTS (SELECT 1 FROM pending_registration newer WHERE newer.event_id = ?1 AND newer.email = p.email
                          AND (newer.created_at, newer.id) > (p.created_at, p.id))
-       AND NOT EXISTS (SELECT 1 FROM attendance JOIN pnm ON pnm.id = attendance.pnm_id
-                         JOIN person ON person.id = pnm.person_id
-                         WHERE attendance.event_id = ?1 AND person.email = p.email)
+       -- Each step finds one row by its key. CROSS JOIN keeps this order, or it would walk the whole list instead.
+       AND NOT EXISTS (SELECT 1 FROM person
+                         CROSS JOIN pnm ON pnm.cycle_id = p.cycle_id AND pnm.person_id = person.id
+                         CROSS JOIN attendance ON attendance.event_id = ?1 AND attendance.pnm_id = pnm.id
+                         WHERE person.chapter_id = p.chapter_id AND person.email = p.email)
      ORDER BY p.created_at`,
-  )
-    .bind(event.id)
-    .all<{ id: string; name: string }>();
-  return results;
-}
+  ).bind(event.id);
 
 // Registers and checks in someone a helper can see, without their code. Their email stays unconfirmed. The
 // submission stays too, so the code on their own phone still works.
