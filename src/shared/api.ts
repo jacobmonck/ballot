@@ -1,0 +1,93 @@
+// Responses of the chapter and registration API, shared by the Worker and the client.
+import type { Answers, Audience, CycleState, Question } from "./registration";
+
+export type ChapterRole = "admin" | "chair" | "helper";
+
+export interface ApiError {
+  error: string;
+  code: string;
+  // Messages for single form fields, by question id or built-in field name.
+  problems?: Record<string, string>;
+}
+
+export interface Me {
+  email: string;
+  chapters: { slug: string; name: string; roles: ChapterRole[] }[];
+}
+
+export interface ChapterInfo {
+  slug: string;
+  name: string;
+  memberWord: string;
+  timeZone: string;
+  roles: ChapterRole[];
+}
+
+export interface CycleInfo {
+  id: string;
+  name: string;
+  applyUrl: string;
+  opensAt: number;
+  deadlineAt: number;
+  state: CycleState;
+  registered: number;
+}
+
+export interface FormInfo {
+  version: number;
+  questions: Question[];
+}
+
+export interface CycleDetail {
+  cycle: CycleInfo;
+  form: FormInfo;
+  emails: { sent: number; cap: number };
+}
+
+export interface PnmRow {
+  id: string;
+  name: string;
+  preferredName: string | null;
+  photoUrl: string | null;
+  // The answer to the form's first question, such as a major.
+  summary: string;
+  status: PnmStatus;
+  createdAt: number;
+}
+
+export type PnmStatus = "registered" | "withdrawn";
+
+export interface PnmDetail extends PnmRow {
+  email: string;
+  answers: { label: string; answer: string; audience: Audience }[];
+}
+
+export interface PublicForm {
+  chapter: { name: string; contactName: string; contactEmail: string; timeZone: string; memberWord: string };
+  cycle: { id: string; name: string; opensAt: number; deadlineAt: number; state: CycleState };
+  form: FormInfo;
+  turnstileSiteKey: string;
+}
+
+export interface CodeSent {
+  codeId: string;
+}
+
+export interface Verified {
+  cycleId: string;
+  // True when this email had already registered, so the earlier registration was kept.
+  existing: boolean;
+}
+
+export interface MyRegistration extends Omit<PublicForm, "turnstileSiteKey"> {
+  // The questions as they were when this person answered. `form` has the newest ones, for editing.
+  answered: Question[];
+  pnm: {
+    name: string;
+    preferredName: string | null;
+    email: string;
+    photoUrl: string | null;
+    answers: Answers;
+    status: PnmStatus;
+  };
+}

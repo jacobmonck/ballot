@@ -1,6 +1,8 @@
 import { ROOM_CODE_PATTERN, ROOM_CODE_SOURCE } from "../shared/protocol";
+import { app, isAppRoute } from "./app";
 import { generateKey, generateRoomCode } from "./code";
 import { importPhoto, PHOTO_PATH_PREFIX, servePhoto } from "./photos";
+import { cleanUp } from "./scheduled";
 
 export { VotingRoom } from "./room";
 
@@ -10,6 +12,7 @@ export { VotingRoom } from "./room";
 //   GET  /api/rooms/:code/ws               open the room's WebSocket
 //   POST /api/rooms/:code/photos/:pnmId    copy a PNM's Drive photo into R2 (host only)
 //   GET  /photos/:code/:id                 serve a stored photo
+// Chapters, accounts and registration are in app.ts.
 // Everything else falls through to the static client.
 
 // Tries at drawing an unused code. With 729 million codes, more than one is already rare.
@@ -58,8 +61,10 @@ async function handlePhotoImport(request: Request, env: Env, rawCode: string, pn
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
+
+    if (isAppRoute(pathname)) return app.fetch(request, env, ctx);
 
     if (request.method === "GET" && pathname.startsWith(PHOTO_PATH_PREFIX)) {
       const key = STORED_PHOTO_ROUTE.exec(pathname)?.[1];
@@ -89,5 +94,9 @@ export default {
     }
 
     return json({ error: "Not found." }, 404);
+  },
+
+  async scheduled(_controller, env) {
+    await cleanUp(env);
   },
 } satisfies ExportedHandler<Env>;

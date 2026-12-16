@@ -1,0 +1,12 @@
+# Copy to .dev.vars for local work. Production values are set with `wrangler secret put`.
+SITE_ORIGINS="http://localhost:8787,http://localhost:5173"
+BETTER_AUTH_SECRET="local-only-secret-at-least-32-characters-long"
+CODE_SECRET="local-only-code-secret-at-least-32-characters"
+# Locally, email goes to Mailpit. Leave MAILPIT_URL unset anywhere else.
+MAILPIT_URL="http://localhost:8025"
+RESEND_API_KEY=""
+# Comma-separated addresses. When set, nothing is sent to anyone else. Use it in staging.
+EMAIL_ALLOWLIST=""
+# Cloudflare's published test keys, which always pass.
+TURNSTILE_SITE_KEY="1x00000000000000000000AA"
+TURNSTILE_SECRET="1x0000000000000000000000000000000AA"
