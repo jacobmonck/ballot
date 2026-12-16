@@ -19,16 +19,15 @@
     { "name": "ROOM_ACCESS_LIMIT", "namespace_id": "4102", "simple": { "limit": 1200, "period": 60 } },
     { "name": "PUBLIC_FORM_LIMIT", "namespace_id": "4103", "simple": { "limit": 300, "period": 60 } },
   ],
-  // Replace the id with the one `wrangler d1 create ballot` prints before the first deploy.
   "d1_databases": [
-    { "binding": "DB", "database_name": "ballot", "database_id": "00000000-0000-0000-0000-000000000000" },
+    { "binding": "DB", "database_name": "ballot", "database_id": "ce7d546b-5d7f-471c-adca-41aa1377cf33" },
   ],
   // The first origin is used in links. The site key is public.
   "vars": {
     "SITE_ORIGINS": "https://ballot.monck.dev",
     "EMAIL_FROM": "Ballot <ballot@mail.monck.dev>",
     "EMAIL_DAILY_CAP": "90",
-    "TURNSTILE_SITE_KEY": "",
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGyHl-oBm60_oEbt",
   },
   "triggers": { "crons": ["17 9 * * *"] },
   "observability": { "enabled": true },
