@@ -28,7 +28,7 @@ It fails, even if everything works, if members can learn how someone voted, if c
 
 **A PNM signs up.** They scan a QR code or open a link, fill in the form, add a photo and enter a code sent to their email. They then see the open events. They never make an account or install anything.
 
-**A PNM checks in.** They scan the code on the screen at the door with their phone's camera. If their phone is dead or they have no sign-in, a helper finds their name and checks them in. Someone who hasn't registered is sent to the form first.
+**A PNM checks in.** They scan the event's printed code with their phone's camera and tap **Check in**. If their phone is dead or they have no sign-in, a helper finds their name and checks them in. Someone who hasn't registered fills in the form there, even after the deadline, and is checked in by the same steps.
 
 **A member logs an interaction.** They pick the PNM from a photo grid of people at the current event, choose **Met** or **Talked**, and may add a comment.
 
@@ -50,7 +50,7 @@ It fails, even if everything works, if members can learn how someone voted, if c
 - **R6.** Each question says whether members may see the answer. Contact details are never shown to members.
 - **R7.** An optional accommodation question is visible to chairs only.
 - **R8.** Chairs create events with a title, description, place or link, and start and end times.
-- **R9.** PNMs check in with a rotating QR code. Helpers can check someone in or undo it, and corrections are logged.
+- **R9.** PNMs check in with a QR code printed for each event. Helpers can check someone in or undo it, and can let in someone whose email code never arrives. Corrections are logged.
 - **R10.** Chairs see live attendance and can export PNMs and attendance as CSV.
 - **R11.** A chair can copy the cycle's PNMs, with photos and only the answers members may see, into a standalone room for voting night.
 - **R12.** PNMs can be imported from CSV with an email column. Imported people are marked as imported until they verify that email.

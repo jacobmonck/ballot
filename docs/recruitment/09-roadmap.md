@@ -36,14 +36,14 @@ Phase 3's room changes can start after Phase 0. Comments and the full member lis
 - The privacy notice, reviewed before any real PNM registers.
 - Daily cleanup of pending registrations, and erasure of one PNM on request.
 - One cycle, its form, registration with email code and photo.
-- Events, the door code, the helper list and live attendance.
+- Events, a printed code for each, sign-up at the door, the helper list and live attendance.
 - CSV import and export.
 - Copying PNMs into a standalone room.
 
 **Done when:**
 
 - A stranger can register on their phone in under three minutes without help.
-- In a rehearsal, 30 people check in through the door code without a line forming.
+- In a rehearsal, 30 people check in with the printed code without a line forming.
 - Registering, checking in or importing twice creates no duplicates.
 - A helper can complete check-in when email is unavailable.
 - A copied standalone room runs a full voting night, with photos, and contains no restricted answers.

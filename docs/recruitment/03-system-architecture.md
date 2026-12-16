@@ -66,18 +66,21 @@ Every chapter request passes the same steps in the same order:
 
 ## Check-in
 
-| Option                                 | For                                      | Against                                                   |
-| -------------------------------------- | ---------------------------------------- | --------------------------------------------------------- |
-| **Rotating code on a screen (chosen)** | PNMs serve themselves; normal camera app | Needs a screen; a shared photo works for under a minute   |
-| Printed code                           | No screen                                | Can be shared and reused all night                        |
-| Helper scans each PNM's personal code  | Hard to fake                             | Line forms behind helpers; needs camera access in the app |
-| Helper taps names                      | Works with nothing                       | Slow for a crowd, but a good fallback                     |
+| Option                                  | For                                      | Against                                                   |
+| --------------------------------------- | ---------------------------------------- | --------------------------------------------------------- |
+| **A printed code per event (chosen)**   | No screen; normal camera app; no line    | A photo of it can be shared                               |
+| Rotating code on a screen               | Harder to share                          | Needs a screen at every event                             |
+| One printed code for the whole rush     | Print once                               | Depends on the schedule being right                       |
+| Helper scans each PNM's personal code   | Hard to fake                             | Line forms behind helpers; needs camera access in the app |
+| Helper taps names                       | Works with nothing                       | Slow for a crowd, but a good fallback                     |
 
-The screen shows a new code every 30 seconds. It carries an HMAC of the event id and time window, and the server accepts the current and previous windows. The check-in row is unique per event and PNM, so scanning twice changes nothing. A scan is exchanged at once for a check-in token, tied to that event and browser and valid for 20 minutes (**proposed**). Someone who must register or wait for an email code can then finish without scanning again. A code works only from 30 minutes before the event until its end (**proposed**). Helpers can correct anything from a searchable list.
+Each event has an unguessable token, and its printed code opens `/e/:token`. Opening the page checks nobody in: the PNM taps a button, so link previews and reloads don't count. Check-in is open from 30 minutes before the event until 30 minutes after it. The attendance row is unique per event and PNM, so checking in twice changes nothing.
+
+While check-in is open, the same page takes new registrations, whatever the cycle's dates. The submission remembers its event, so accepting the emailed code registers the person and checks them in together. Helpers can correct anything from a searchable list, and can let in someone whose code never arrives.
 
 Attendance screens refresh every few seconds over HTTP. A live socket isn't worth building for this.
 
-A member of the public can't check in with only the code: they also need a PNM sign-in from registration. Someone determined could still send the code to a friend. That is acceptable, since attendance informs people and decides nothing by itself.
+Someone determined could send the code to a friend. That is acceptable, since attendance runs on trust and decides nothing by itself. The full rules are in the [events design](../superpowers/specs/2026-12-15-events-check-in-design.md).
 
 ## Photos
 
@@ -90,11 +93,12 @@ A member of the public can't check in with only the code: they also need a PNM s
 The spring pilot votes in a standalone room, so a chair needs a way to fill one:
 
 1. The Worker creates a room as today and records its code in D1, linked to the cycle.
-2. It copies each photo to `<roomCode>/<uuid>` in R2.
-3. It calls a new room method with names, photo addresses and **only the answers members may see**. Standalone rooms send every stored answer to phones and the projector, so filtering must happen before the copy. The existing `importPnms` message can't be used, because it rejects stored photo addresses.
+2. It records which PNM each room entry came from, so erasing someone can always find every copy.
+3. It calls a room method with names and **only the answers members may see**. Standalone rooms send every stored answer to phones and the projector, so filtering must happen before the copy. The existing `importPnms` message can't be used, because it rejects stored photo addresses.
 4. The chair's browser receives the host key once, saves it as `saveHostKey` does today, and opens the host screen. D1 never stores the key.
+5. The browser then asks for photos a few at a time. Each is copied to `<roomCode>/<uuid>` in R2 and attached to its PNM.
 
-If a step fails, the Worker deletes the photos it copied and reports the failure. Room expiry only removes photos that a PNM in the room points to, so leftovers would otherwise stay. Once copied, the room follows its own 30-day expiry. The recorded code lets an erasure request reach the copy.
+If the room refuses a photo, because the PNM has one or has been erased, the copy is deleted. Once copied, the room follows its own 30-day expiry. Erasing a PNM removes them from every copy first, and fails if a room can't be reached.
 
 ## Other Cloudflare services
 
@@ -120,6 +124,6 @@ If a step fails, the Worker deletes the photos it copied and reports the failure
 | ------------------------ | ----------------------------------------------------------------------------- |
 | D1 is down during voting | People already connected keep voting. New joins and comments fail.            |
 | D1 is down at finalize   | The room keeps the result and retries                                         |
-| Email is down            | Passkeys still work. Check-in falls back to the helper list.                  |
+| Email is down            | Passkeys still work. Helpers check people in, and let in new sign-ups.        |
 | The room restarts        | State is in SQLite and phones reconnect, as today                             |
 | A bad deploy             | Roll back the Worker. Data damage is repaired with D1 point-in-time recovery. |

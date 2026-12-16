@@ -2,7 +2,7 @@
 
 Ballot today is a voting room that lasts one night. These documents plan its growth into the record of a chapter's whole recruitment cycle: registration, events, interactions, feedback, deliberation, voting and bids.
 
-**Status:** written 2026-12-15. Foundations and the registration half of Phase 1 are built, following the [registration design](../superpowers/specs/2026-12-15-registration-design.md). They haven't been deployed, so Phase 0's checks on real Cloudflare and real phones are still to do. Events and check-in come next. Each roadmap phase gets its own design and plan in `docs/superpowers/` before any code.
+**Status:** written 2026-12-15. Foundations and Phase 1 are built, following the [registration design](../superpowers/specs/2026-12-15-registration-design.md) and the [events design](../superpowers/specs/2026-12-15-events-check-in-design.md). They haven't been deployed, so Phase 0's checks on real Cloudflare and real phones are still to do. The 30-person rehearsal is also still to do. Each roadmap phase gets its own design and plan in `docs/superpowers/` before any code.
 
 ## Documents
 

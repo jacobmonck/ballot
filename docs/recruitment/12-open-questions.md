@@ -9,11 +9,11 @@
 ## Needed before Phase 1
 
 4. **Starting form: answered.** See the [registration design](../superpowers/specs/2026-12-15-registration-design.md). Still open: does AKPsi or the school set eligibility rules, such as GPA or year?
-5. **How does check-in work now, and is there a screen at the door?** The rotating code needs one.
+5. **How does check-in work now: answered.** PNMs scan a code to a Google Form, upload a picture and pick the event. Ballot prints a code for each event instead, so no screen is needed. See the [events design](../superpowers/specs/2026-12-15-events-check-in-design.md).
 6. **Cloudflare Email Sending or Resend?** Cloudflare keeps everything in one place but was in beta with unpublished daily limits. Resend is established, but another company handles addresses. **Recommendation:** Resend for the pilot, unless Cloudflare's is out of beta by then.
 7. **Who is the contact for a PNM's privacy request?** Their name goes on the registration page.
 8. **Can PNMs edit their answers or photo after registering?** **Recommendation:** yes, until the deadline.
-9. **Will every CSV import have an email column?** PNMs are matched by email, so the plan requires one. Today's importer ignores it.
+9. **CSV imports: answered.** An email column is required, because PNMs are matched by email. Rows without one are listed and skipped. The import into a standalone room is unchanged.
 10. **Who are the pilot's chairs and helpers?** Their emails are needed to create accounts.
 
 ## Needed before Phase 2
