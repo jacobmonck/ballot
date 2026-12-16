@@ -90,6 +90,28 @@ describe("starting a voting room", () => {
     expect(JSON.stringify(snapshot)).toContain("answer to talk");
   });
 
+  it("holds back an answer given in confidence to a question that was opened up, then removed", async () => {
+    const [ana] = await twoPeople();
+    const save = async (baseVersion: number, questions: unknown) =>
+      expect((await chair.send("PUT", `${path}/form`, { baseVersion, questions })).status).toBe(200);
+    const questions = cycle.detail.form.questions;
+    await save(
+      1,
+      questions.map((question) => (question.id === "phone" ? { ...question, audience: "members" } : question)),
+    );
+    await save(
+      2,
+      questions.filter(({ id }) => id !== "phone" && id !== "talk"),
+    );
+    // Ana then edits their details, so they count as having filled in the newest form.
+    await env.DB.prepare("UPDATE pnm SET form_version = 3 WHERE id = ?").bind(ana).run();
+
+    const { code, hostKey } = await started([ana]);
+    const shown = JSON.stringify((await joinHost(code, hostKey)).snapshot);
+    expect(shown).not.toContain("answer to phone");
+    expect(shown).toContain("answer to talk");
+  });
+
   it("refuses people who withdrew, and ids from elsewhere", async () => {
     const [ana] = await twoPeople();
     expect((await start([crypto.randomUUID()])).status).toBe(400);
@@ -175,6 +197,30 @@ describe("erasing someone who was copied", () => {
     expect((await erase(ana)).status).toBe(204);
   });
 
+  it("erases nothing when a room was started after it looked", async () => {
+    const [ana] = await twoPeople();
+    await started([ana]);
+    const remove = VotingRoom.prototype.removePnm;
+    let late = "";
+    vi.spyOn(VotingRoom.prototype, "removePnm").mockImplementationOnce(async function (this: VotingRoom, id) {
+      late = (await started([ana])).code;
+      return remove.call(this, id);
+    });
+    expect((await erase(ana)).status).toBe(503);
+    expect((await people()).map(({ id }) => id)).toContain(ana);
+    expect((await erase(ana)).status).toBe(204);
+    expect(await count(`room_copy_pnm WHERE room_code = '${late}'`)).toBe(0);
+  });
+
+  it("leaves no photo behind when the room didn't answer", async () => {
+    const [ana] = await twoPeople();
+    const { code } = await started([ana]);
+    vi.spyOn(VotingRoom.prototype, "attachPhoto").mockRejectedValueOnce(new Error("down"));
+    expect(await (await copyPhotos(code, [ana])).json()).toEqual({ failed: [ana] });
+    expect((await erase(ana)).status).toBe(204);
+    expect(await roomPhotos(code)).toBe(0);
+  });
+
   it("can't miss a room that is still being filled", async () => {
     const [ana, ben] = await twoPeople();
     const load = VotingRoom.prototype.loadCopies;
@@ -216,6 +262,26 @@ describe("the daily job", () => {
     vi.mocked(VotingRoom.prototype.removePnm).mockRestore();
     await cleanUp(env, Date.now() + 361 * DAY_MS);
     expect(await left()).toBe(0);
+  });
+
+  it("erases everything else when a room can't be reached", async () => {
+    const [ana, ben] = await twoPeople();
+    await started([ana]);
+    await age();
+    vi.spyOn(VotingRoom.prototype, "exists").mockRejectedValue(new Error("down"));
+    await cleanUp(env, Date.now() + 361 * DAY_MS);
+    expect(await count(`pnm WHERE id = '${ben}'`)).toBe(0);
+  });
+
+  it("deletes photos an expired room never learned about", async () => {
+    const [ana] = await twoPeople();
+    const { code } = await started([ana]);
+    vi.spyOn(VotingRoom.prototype, "attachPhoto").mockRejectedValueOnce(new Error("down"));
+    await copyPhotos(code, [ana]);
+    await runDurableObjectAlarm(env.ROOM.getByName(code));
+    expect(await roomPhotos(code)).toBe(1);
+    await cleanUp(env);
+    expect(await roomPhotos(code)).toBe(0);
   });
 
   it("forgets rooms that have expired", async () => {

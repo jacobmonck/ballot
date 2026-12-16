@@ -1,4 +1,4 @@
-import { eraseFromRooms } from "./recruitment/roomCopies";
+import { eraseFromRooms, forgetRoom } from "./recruitment/roomCopies";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PENDING_LIFE_MS = 7 * DAY_MS;
@@ -16,7 +16,7 @@ const MAX_ROOMS = 200;
 const EXPIRED_PNM = `pnm.created_at < ?1
   AND EXISTS (SELECT 1 FROM cycle WHERE cycle.id = pnm.cycle_id AND cycle.deadline_at < ?1)`;
 
-// Takes people about to be erased out of the voting rooms they were copied to, and forgets rooms that have expired.
+// Takes people about to be erased out of the voting rooms they were copied to.
 async function leaveRooms(env: Env, erasedBefore: number) {
   const { results: leaving } = await env.DB.prepare(
     `SELECT id FROM pnm WHERE ${EXPIRED_PNM}
@@ -31,13 +31,18 @@ async function leaveRooms(env: Env, erasedBefore: number) {
       console.error("Not erased from a room yet", error instanceof Error ? error.message : "unknown");
     }
   }
+}
 
+async function forgetRooms(env: Env) {
   const { results: rooms } = await env.DB.prepare("SELECT room_code FROM room_copy ORDER BY created_at LIMIT ?")
     .bind(MAX_ROOMS)
     .all<{ room_code: string }>();
   for (const { room_code: code } of rooms) {
-    if (await env.ROOM.getByName(code).exists()) continue;
-    await env.DB.prepare("DELETE FROM room_copy WHERE room_code = ?").bind(code).run();
+    try {
+      await forgetRoom(code);
+    } catch (error) {
+      console.error("Room not checked", error instanceof Error ? error.message : "unknown");
+    }
   }
 }
 
@@ -66,6 +71,8 @@ export async function cleanUp(env: Env, now = Date.now()): Promise<void> {
     env.DB.prepare('DELETE FROM "session" WHERE "expiresAt" < ?').bind(new Date(now).toISOString()),
     env.DB.prepare('DELETE FROM "rateLimit" WHERE "lastRequest" < ?').bind(before(DAY_MS)),
   ]);
+
+  await forgetRooms(env);
 
   for (let batch = 0; batch < MAX_BATCHES; batch++) {
     const { results } = await env.DB.prepare(
