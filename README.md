@@ -171,12 +171,39 @@ first chairs are added with `bun run operator`; add `--production` to use the li
    back to edit or withdraw.
 5. See everyone under **Registrations**, and choose **Download CSV** for a file.
 
-Registrations don't flow into a voting room yet.
+### Events and check-in
+
+1. Under **Events**, add each event with its place and times, then choose **Print code** and put
+   the sheet by the door.
+2. PNMs scan it and tap **Check in**. Someone new can sign up from the same code, even after the
+   deadline. Check-in opens 30 minutes before the event and closes 30 minutes after it.
+3. Open the event to watch people arrive. Check in anyone without a working phone, and use
+   **Let them in** for someone whose email code never comes.
+
+To let someone run the door without seeing emails or answers, invite them as a helper:
+
+```sh
+bun run operator invite --slug demo --email helper@school.test --name "Ana Cruz" --roles helper
+```
+
+### Importing people from another form
+
+Under **Registrations**, choose **Import CSV**, then match each column. Every person needs a name
+and an email. Nobody is emailed, and existing registrations aren't changed. Photos are copied
+from Google Drive, so share their folder with **Anyone with the link** first.
+
+### Voting on them
+
+Under **Registrations**, choose **Start a voting room**, pick who to include, and open the host
+screen. The room gets names, photos and the answers that aren't **Only chairs**. Run the vote
+from the device that started it. Later changes to a registration don't reach the room, but
+erasing someone does.
 
 ## Running a voting night
 
 1. On a laptop, choose **Start a new room**.
-2. Paste the form responses and match each column. Check every photo loaded.
+2. Paste the form responses and match each column. Check every photo loaded. A room started from
+   a cycle already has its PNMs.
 3. Copy the host key somewhere safe. It's the only way to move the room to another device.
 4. Set **Class size**. This is also how many Yes votes each brother gets.
 5. Choose **Open projector view** and put it on the big screen. That link carries a

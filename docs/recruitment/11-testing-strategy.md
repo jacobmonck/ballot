@@ -6,7 +6,7 @@ Most tests keep running where they do now: Vitest inside the Workers runtime, wi
 
 | Kind        | Tool                             | Covers                                                     |
 | ----------- | -------------------------------- | ---------------------------------------------------------- |
-| Unit        | Vitest                           | Permissions, door codes, email cleaning, ranking, reducers |
+| Unit        | Vitest                           | Permissions, check-in times, email cleaning, ranking, reducers |
 | Integration | Vitest with the Workers plugin   | Routes, D1, rooms, sockets, R2, the daily job              |
 | Browser     | Playwright, new (**proposed**)   | Registration, sign-in with a virtual passkey, voting       |
 | Load        | `scripts/simulate.mjs`, extended | Signed-in sessions and check-in bursts                     |
@@ -44,10 +44,12 @@ A further test fails if a registered route is missing from the table. Database t
 - The same email twice gives one PNM, including when both arrive together.
 - An unverified submission never creates or changes a PNM, including for someone who registered in an earlier cycle.
 - Late registration is refused by the server, not just hidden.
-- A door code works in its own window and the next, then fails. A code for another event fails.
-- Someone who scans, then registers or waits for an email code, can still check in. A check-in token for another event fails.
+- Check-in works from 30 minutes before an event until 30 minutes after it, then fails. Opening the page checks nobody in.
+- Someone who signs up at an event is checked in when their code is accepted, even if check-in closed while they waited.
+- Someone let in with a mistyped email: its real owner never sees their details.
+- Importing the same file twice adds nobody, and never changes an existing registration.
 - Checking in twice gives one record.
-- A room copy contains no restricted answers, and a failed copy leaves no photos behind.
+- A room copy contains no restricted answers. Erasing someone removes them from every copy, or fails and erases nothing.
 - A PNM can't be joined to another cycle's event.
 - An uninvited PNM can't see, find by id or check in to an invite-only event.
 - Restricted answers never reach members, and contact details appear in no member response.

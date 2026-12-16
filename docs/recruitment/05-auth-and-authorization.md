@@ -70,7 +70,7 @@ Asking for a code always gives the same answer, whether or not the email is regi
 | See the directory and permitted answers       |  Yes   |  Yes   |  Yes  |  Yes  |
 | Log interactions, write and edit own comments |  Yes   |  Yes   |  Yes  |  Yes  |
 | Vote, if on the session roster                |  Yes   |  Yes   |  Yes  |  Yes  |
-| Check PNMs in and correct attendance          |        |  Yes   |  Yes  |  Yes  |
+| Check PNMs in and correct attendance          |        |  Yes   |  Yes  |       |
 | See contact details                           |        |        |  Yes  |  Yes  |
 | See accommodation requests                    |        |        |  Yes  |       |
 | See all comments with authors                 |        |        |  Yes  |       |

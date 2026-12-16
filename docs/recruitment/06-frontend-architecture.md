@@ -29,11 +29,11 @@ Voting state is never copied into the query cache. When a session is finalized, 
 | `/sign-in`, `/invite`                 | Members        | Sign in, accept an invitation                |
 | `/apply/:token`                       | PNMs           | Registration form                            |
 | `/me/:cycleId`                        | PNMs           | Their registration and events                |
-| `/e/:eventId`                         | PNMs           | Check in from the door code                  |
+| `/e/:token` | PNMs | Check in, or sign up, from a printed code |
 | `/c/:slug`                            | Members        | Home: current event, what needs doing        |
 | `/c/:slug/pnms`, `/pnms/:id`          | Members        | Directory and profile                        |
 | `/c/:slug/events`, `/events/:id`      | Members        | Events and attendance                        |
-| `/c/:slug/events/:id/door`            | Helpers        | Full-screen rotating code                    |
+| `/c/:slug/cycles/:id/events/:id/print` | Chairs | The printed code |
 | `/c/:slug/sessions/:id`               | Members        | The ballot                                   |
 | `/c/:slug/sessions/:id/host`          | Chairs         | Deliberation control                         |
 | `/session/:id/projector`              | Projector      | Projector view, with its key in the fragment |

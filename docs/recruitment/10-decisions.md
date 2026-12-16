@@ -83,12 +83,12 @@
 - **Alternatives:** copying them into the room, which is faster but makes a second copy to moderate and erase.
 - **Consequences:** if D1 is down, voting continues without comments.
 
-## D13. A rotating door code
+## D13. A printed code for each event
 
-**Accepted.** PNMs scan it with their own phone, and helpers have a list.
+**Accepted 2026-12-15,** replacing a code on a screen that changed every 30 seconds. Attendance runs on trust, so stopping people from sharing a code isn't worth a screen at every event. PNMs scan it with their own phone, and helpers have a list.
 
 - **Alternatives:** compared in [System architecture](03-system-architecture.md).
-- **Consequences:** each event needs a screen, such as a tablet or laptop.
+- **Consequences:** someone could check in from a photo of the code while check-in is open. Chairs print one sheet per event.
 
 ## D14. Fixed roles
 
