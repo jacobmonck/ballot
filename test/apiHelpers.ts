@@ -193,18 +193,26 @@ export async function upload(browser: Browser, method: string, path: string, dat
   });
 }
 
-export async function submit(browser: Browser, token: string, submission: Submission = {}) {
-  const { form } = (await (await browser.get(`/api/apply/${token}`)).json()) as PublicForm;
+export const submit = (browser: Browser, token: string, submission?: Submission) =>
+  sendForm(browser, `/api/apply/${token}`, `/api/apply/${token}`, submission);
+
+// Signs up with the code by the door.
+export const submitAtEvent = (browser: Browser, token: string, submission?: Submission) =>
+  sendForm(browser, `/api/events/${token}`, `/api/events/${token}/register`, submission);
+
+async function sendForm(browser: Browser, page: string, path: string, submission: Submission = {}) {
+  const { form } = (await (await browser.get(page)).json()) as { form: PublicForm["form"] | null };
   return upload(
     browser,
     "POST",
-    `/api/apply/${token}`,
+    path,
     {
       name: submission.name ?? "Marcus Reed",
       preferredName: "",
       email: submission.email ?? "marcus@school.test",
-      answers: submission.answers ?? goodAnswers(form.questions),
-      formVersion: submission.formVersion ?? form.version,
+      // An event outside its hours gives no form.
+      answers: submission.answers ?? goodAnswers(form?.questions ?? []),
+      formVersion: submission.formVersion ?? form?.version ?? 1,
       turnstile: "token",
     },
     submission.photo === undefined ? JPEG : submission.photo,

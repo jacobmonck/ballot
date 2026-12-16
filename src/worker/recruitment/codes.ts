@@ -3,11 +3,14 @@ import { Hono } from "hono";
 import { setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { CodeSent, Verified } from "../../shared/api";
+import { CHECK_IN_MARGIN_MS } from "../../shared/events";
 import { generateKey } from "../code";
 import { hmac, randomCode, sameDigest, sha256 } from "../crypto";
 import { registrationEmail, sendEmail } from "../email";
 import { HttpError, readJson } from "../http";
 import { releaseSend, reserveSend, type Send, type SendCheck } from "../sendLimits";
+import { checkInStatements, PNM_BY_EMAIL } from "./attendance";
+import type { EventRow } from "./events";
 
 const CODE_LIFE_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
@@ -88,13 +91,17 @@ export async function sendCode(send: Send, id: string, chapterId: string, email:
   }
 }
 
+// False for someone let in at an event who hasn't confirmed their email. They may have mistyped it, so signing in
+// with that address must not show its real owner their details.
+const OWN_DETAILS = "NOT (pnm.unconfirmed = 1 AND pnm.source = 'form')";
+
 // Sends a sign-in code only if the email is registered, after the response, so neither the answer nor its
 // timing says which.
 export function sendIfRegistered({ chapterId, cycleId, email }: CodeFor, code: string) {
   const send = async () => {
     const registered = await env.DB.prepare(
       `SELECT 1 FROM pnm JOIN person ON person.id = pnm.person_id
-       WHERE pnm.cycle_id = ? AND person.chapter_id = ? AND person.email = ?`,
+       WHERE pnm.cycle_id = ? AND person.chapter_id = ? AND person.email = ? AND ${OWN_DETAILS}`,
     )
       .bind(cycleId, chapterId, email)
       .first();
@@ -115,8 +122,11 @@ codes.post("/:code/resend", async (c) => {
 
   // A code sent just before the deadline still works, but asking for more can't extend it.
   if (row.pending_id) {
-    const open = await env.DB.prepare("SELECT 1 FROM cycle WHERE id = ? AND deadline_at > ? AND closed_at IS NULL")
-      .bind(row.cycle_id, Date.now() - CODE_LIFE_MS)
+    const open = await env.DB.prepare(
+      `SELECT 1 FROM pending_registration p JOIN cycle ON cycle.id = p.cycle_id LEFT JOIN event ON event.id = p.event_id
+       WHERE p.id = ?1 AND closed_at IS NULL AND (deadline_at > ?2 OR event.ends_at + ?3 > ?2)`,
+    )
+      .bind(row.pending_id, Date.now() - CODE_LIFE_MS, CHECK_IN_MARGIN_MS)
       .first();
     if (!open) throw new HttpError(403, "closed", "Registration has closed.");
   }
@@ -157,13 +167,22 @@ codes.post("/:code/verify", async (c) => {
   const pnmId = crypto.randomUUID();
   const { chapter_id: chapterId, cycle_id: cycleId, email, pending_id: pendingId } = row;
 
-  const fromPending = pendingId
+  const event = pendingId
+    ? await env.DB.prepare(
+        "SELECT event.* FROM pending_registration p JOIN event ON event.id = p.event_id WHERE p.id = ?",
+      )
+        .bind(pendingId)
+        .first<EventRow>()
+    : null;
+
+  const confirmed = pendingId
     ? [
         env.DB.prepare(
           `INSERT INTO person (id, chapter_id, email, email_verified_at, created_at) VALUES (?1, ?2, ?3, ?4, ?4)
            ON CONFLICT (chapter_id, email) DO UPDATE SET email_verified_at = COALESCE(email_verified_at, ?4)`,
         ).bind(crypto.randomUUID(), chapterId, email, now),
-        // Someone who already registered keeps that registration, whatever this submission said.
+        // Someone who already registered keeps that registration, whatever this submission said. Details nobody has
+        // confirmed, from an import or a helper, give way to the ones this person sent themselves.
         env.DB.prepare(
           `INSERT INTO pnm (id, chapter_id, cycle_id, person_id, name, preferred_name, photo_id, form_version, answers,
                             created_at, updated_at)
@@ -172,20 +191,34 @@ codes.post("/:code/verify", async (c) => {
            FROM pending_registration p
            JOIN person ON person.chapter_id = p.chapter_id AND person.email = p.email
            WHERE p.id = ?3
-           ON CONFLICT (cycle_id, person_id) DO NOTHING`,
+           ON CONFLICT (cycle_id, person_id) DO UPDATE SET
+             name = excluded.name, preferred_name = excluded.preferred_name, photo_id = excluded.photo_id,
+             form_version = excluded.form_version, answers = excluded.answers, source = 'form', unconfirmed = 0,
+             updated_at = ?2
+           WHERE pnm.unconfirmed = 1
+           RETURNING id AS pnm_id`,
         ).bind(pnmId, now, pendingId),
+        // Checked in even if the event ended while they waited for the email.
+        ...(event ? checkInStatements(event, email, { method: "code" }, PNM_BY_EMAIL) : []),
       ]
-    : [];
+    : [
+        env.DB.prepare(
+          "UPDATE person SET email_verified_at = COALESCE(email_verified_at, ?) WHERE chapter_id = ? AND email = ?",
+        ).bind(now, chapterId, email),
+        env.DB.prepare(
+          `UPDATE pnm SET unconfirmed = 0 WHERE cycle_id = ?2 AND source = 'import' AND ${PNM_BY_EMAIL}`,
+        ).bind(email, cycleId),
+      ];
 
   const results = await env.DB.batch<{ pnm_id: string }>([
-    ...fromPending,
+    ...confirmed,
     env.DB.prepare("DELETE FROM pnm_code WHERE id = ?").bind(id),
     ...(pendingId ? [env.DB.prepare("DELETE FROM pending_registration WHERE id = ?").bind(pendingId)] : []),
     env.DB.prepare(
       `INSERT INTO pnm_session (token_hash, chapter_id, cycle_id, pnm_id, expires_at)
        SELECT ?1, pnm.chapter_id, pnm.cycle_id, pnm.id, ?2
        FROM pnm JOIN person ON person.chapter_id = pnm.chapter_id AND person.id = pnm.person_id
-       WHERE pnm.cycle_id = ?3 AND person.email = ?4
+       WHERE pnm.cycle_id = ?3 AND person.email = ?4 AND ${OWN_DETAILS}
        RETURNING pnm_id`,
     ).bind(await sha256(token), now + PNM_SESSION_MS, cycleId, email),
   ]);
@@ -201,5 +234,5 @@ codes.post("/:code/verify", async (c) => {
     sameSite: "Lax",
     maxAge: PNM_SESSION_MS / 1000,
   });
-  return c.json<Verified>({ cycleId, existing: pendingId !== null && signedInAs !== pnmId });
+  return c.json<Verified>({ cycleId, existing: pendingId !== null && !results[1]?.results[0] });
 });

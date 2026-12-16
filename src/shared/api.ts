@@ -122,6 +122,14 @@ export interface CodeSent {
   codeId: string;
 }
 
+// The answer to signing up at an event. The sign-up is kept even when its email can't go out, because a helper can
+// let the person in. Anywhere else, a failed email is an error.
+export interface EventSignUp {
+  // Null when the day's emails are used up, so no code exists.
+  codeId: string | null;
+  emailed: boolean;
+}
+
 export interface Verified {
   cycleId: string;
   // True when this email had already registered, so the earlier registration was kept.

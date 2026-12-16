@@ -20,8 +20,12 @@ export function requireCheckInOpen(event: EventRow) {
   if (state === "over") throw closed("This event is over.");
 }
 
+// Picks a PNM by email, for someone a batch has only just added.
+export const PNM_BY_EMAIL =
+  "pnm.person_id = (SELECT id FROM person WHERE person.chapter_id = pnm.chapter_id AND person.email = ?1)";
+
 // What every way of checking in does. Repeating it changes nothing, and someone who withdrew counts as back.
-// `who` is SQL that picks the PNM by the parameter ?1, so a batch can name someone it has only just added.
+// `who` is SQL that picks the PNM by the parameter ?1.
 export function checkInStatements(
   event: EventRow,
   pnm: string,
@@ -120,7 +124,7 @@ chapterEvents.get("/:event/attendance", async (c) => {
   )
     .bind(event.id)
     .all<{ pnmId: string; at: number }>();
-  return c.json<Attendance>({ here: results, waiting: [] });
+  return c.json<Attendance>({ here: results, waiting: await waitingAt(event) });
 });
 
 chapterEvents.put("/:event/attendance/:pnm", async (c) => {
@@ -152,3 +156,52 @@ async function inCycle(event: EventRow, pnmId: string): Promise<boolean> {
     .first();
   return row !== null;
 }
+
+// People who signed up at this event and haven't entered their code. Someone who tried twice is listed once.
+async function waitingAt(event: EventRow): Promise<Attendance["waiting"]> {
+  if (checkInState(eventTimes(event), Date.now()) !== "open") return [];
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.name FROM pending_registration p
+     WHERE p.event_id = ?1
+       AND NOT EXISTS (SELECT 1 FROM pending_registration newer WHERE newer.event_id = ?1 AND newer.email = p.email
+                         AND (newer.created_at, newer.id) > (p.created_at, p.id))
+       AND NOT EXISTS (SELECT 1 FROM attendance JOIN pnm ON pnm.id = attendance.pnm_id
+                         JOIN person ON person.id = pnm.person_id
+                         WHERE attendance.event_id = ?1 AND person.email = p.email)
+     ORDER BY p.created_at`,
+  )
+    .bind(event.id)
+    .all<{ id: string; name: string }>();
+  return results;
+}
+
+// Registers and checks in someone a helper can see, without their code. Their email stays unconfirmed. The
+// submission stays too, so the code on their own phone still works.
+chapterEvents.post("/:event/waiting/:pending", async (c) => {
+  const member = c.get("member");
+  const event = await findEvent(member, c.req.param("event"));
+  requireCheckInOpen(event);
+  const pending = await env.DB.prepare("SELECT id, email FROM pending_registration WHERE id = ? AND event_id = ?")
+    .bind(c.req.param("pending"), event.id)
+    .first<{ id: string; email: string }>();
+  if (!pending) throw new HttpError(404, "not_found", "They've already been let in, or their sign-up is gone.");
+
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO person (id, chapter_id, email, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    ).bind(crypto.randomUUID(), member.chapter.id, pending.email, now),
+    env.DB.prepare(
+      `INSERT INTO pnm (id, chapter_id, cycle_id, person_id, name, preferred_name, photo_id, form_version, answers,
+                        unconfirmed, created_at, updated_at)
+       SELECT ?1, p.chapter_id, p.cycle_id, person.id, p.name, p.preferred_name, p.photo_id, p.form_version, p.answers,
+              1, ?2, ?2
+       FROM pending_registration p JOIN person ON person.chapter_id = p.chapter_id AND person.email = p.email
+       WHERE p.id = ?3
+       ON CONFLICT (cycle_id, person_id) DO NOTHING`,
+    ).bind(crypto.randomUUID(), now, pending.id),
+    ...checkInStatements(event, pending.email, { method: "helper", membershipId: member.membershipId }, PNM_BY_EMAIL),
+    auditEntry(member, "attendance.let_in", `${event.id}:${pending.id}`),
+  ]);
+  return c.json({ ok: true });
+});

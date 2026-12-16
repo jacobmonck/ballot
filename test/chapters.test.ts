@@ -95,6 +95,12 @@ const ROUTES: { route: string; method: string; path: (ids: Ids) => string; acces
     access: "helper",
   },
   {
+    route: "/:chapter/events/:event/waiting/:pending",
+    method: "POST",
+    path: ({ event }) => `/events/${event}/waiting/nobody`,
+    access: "helper",
+  },
+  {
     route: "/:chapter/events/:event/attendance/:pnm",
     method: "PUT",
     path: ({ event, pnm }) => `/events/${event}/attendance/${pnm}`,
