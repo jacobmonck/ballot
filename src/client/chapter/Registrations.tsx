@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { CycleInfo, PnmDetail, PnmRow } from "../../shared/api";
+import type { Question } from "../../shared/registration";
 import { formatZoned } from "../../shared/time";
 import { PnmPhoto } from "../components/PnmPhoto";
 import { Sheet } from "../components/Sheet";
@@ -10,10 +11,23 @@ import { LoadError } from "./ChairRoutes";
 import { ErrorText } from "./Field";
 import { signInPath } from "./SignIn";
 
+// Rarely needed, and it brings a validator the other pages don't use.
+const ImportPeople = lazy(() => import("./ImportPeople"));
+
 // New registrations show up on their own while a chair watches.
 const REFRESH_MS = 15_000;
 
-export function Registrations({ path, cycle, timeZone }: { path: string; cycle: CycleInfo; timeZone: string }) {
+export function Registrations({
+  path,
+  cycle,
+  questions,
+  timeZone,
+}: {
+  path: string;
+  cycle: CycleInfo;
+  questions: Question[];
+  timeZone: string;
+}) {
   const navigate = useNavigate();
   const { data: people, error } = useQuery({
     queryKey: ["pnms", path],
@@ -23,6 +37,7 @@ export function Registrations({ path, cycle, timeZone }: { path: string; cycle: 
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
 
   if (error && !people) return <LoadError error={error} />;
   if (!people) return <p className="text-chalk">Loading</p>;
@@ -48,8 +63,29 @@ export function Registrations({ path, cycle, timeZone }: { path: string; cycle: 
     }
   };
 
+  if (importing) {
+    return (
+      <Suspense fallback={<p className="text-chalk">Loading</p>}>
+        <ImportPeople path={path} questions={questions} onClose={() => setImporting(false)} />
+      </Suspense>
+    );
+  }
+
+  const importButton = (
+    <button type="button" className="btn btn-secondary" onClick={() => setImporting(true)}>
+      Import CSV
+    </button>
+  );
+
   if (people.length === 0) {
-    return <p className="panel p-6 text-chalk">Nobody has registered yet. Share the link to get started.</p>;
+    return (
+      <div className="panel p-6">
+        <p className="mb-4 text-chalk">
+          Nobody has registered yet. Share the link to get started, or bring in people from another form.
+        </p>
+        {importButton}
+      </div>
+    );
   }
 
   return (
@@ -66,6 +102,7 @@ export function Registrations({ path, cycle, timeZone }: { path: string; cycle: 
         <button type="button" className="btn btn-secondary" onClick={() => void download()}>
           Download CSV
         </button>
+        {importButton}
       </div>
       <p className="type-caption mt-2 text-chalk">
         The file leaves Ballot's protection. Keep it private, and delete it when you're done.

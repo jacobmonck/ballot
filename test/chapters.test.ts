@@ -50,6 +50,18 @@ const ROUTES: { route: string; method: string; path: (ids: Ids) => string; acces
     access: "chair",
   },
   {
+    route: "/:chapter/cycles/:cycle/pnms/import",
+    method: "POST",
+    path: ({ cycle }) => `/cycles/${cycle}/pnms/import`,
+    access: "chair",
+  },
+  {
+    route: "/:chapter/cycles/:cycle/pnms/:pnm/photo",
+    method: "POST",
+    path: ({ cycle, pnm }) => `/cycles/${cycle}/pnms/${pnm}/photo`,
+    access: "chair",
+  },
+  {
     route: "/:chapter/cycles/:cycle/pnms/:pnm",
     method: "GET",
     path: ({ cycle, pnm }) => `/cycles/${cycle}/pnms/${pnm}`,

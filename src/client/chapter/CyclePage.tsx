@@ -44,7 +44,9 @@ export function CyclePage() {
       {emails.sent >= emails.cap * NEAR_CAP && (
         <p role="status" className="panel mt-5 p-4 text-brass">
           {emails.sent} of today's {emails.cap} emails are used.{" "}
-          {emails.sent >= emails.cap ? "Nobody else can register until tomorrow." : "Registration pauses at the limit."}
+          {emails.sent >= emails.cap
+            ? "Until tomorrow, new people can only sign up at an event, where a helper lets them in."
+            : "Registration pauses at the limit."}
         </p>
       )}
 
@@ -66,7 +68,9 @@ export function CyclePage() {
         ))}
       </nav>
 
-      {tab === "people" && <Registrations path={`${path}/pnms`} cycle={cycle} timeZone={timeZone} />}
+      {tab === "people" && (
+        <Registrations path={`${path}/pnms`} cycle={cycle} questions={form.questions} timeZone={timeZone} />
+      )}
       {tab === "events" && <Events cycleId={cycleId} />}
       {tab === "form" && (
         <FormEditor
