@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CycleDetail, PnmDetail, PnmRow } from "../src/shared/api";
+import type { ChairEvent, CycleDetail, PnmDetail, PnmRow } from "../src/shared/api";
 import { app } from "../src/worker/app";
 import {
   addEvent,
@@ -252,6 +252,27 @@ describe("registrations for chairs", () => {
     expect(await (await chair.get(path)).json()).toMatchObject({ code: "sign_in_again" });
   });
 
+  it("shows which events someone came to, in the list, their details and the export", async () => {
+    const { chair, ids, pnmBrowser, cycle } = await chapterWithPnm("came");
+    const path = `/api/chapters/came/cycles/${ids.cycle}/pnms`;
+    const [event] = (await (await chair.get(`/api/chapters/came/cycles/${ids.cycle}/events`)).json()) as ChairEvent[];
+    // The same title again, later.
+    await addEvent(chair, "came", cycle.id, { startsAt: event!.startsAt + 1_000 });
+    const token = event!.checkInUrl.split("/").at(-1);
+    await pnmBrowser.send("POST", `/api/pnm/${ids.cycle}/check-in`, { event: token });
+
+    const [row] = (await (await chair.get(path)).json()) as PnmRow[];
+    expect(row).toMatchObject({ events: 1, imported: false, unconfirmed: false });
+    const detail = (await (await chair.get(`${path}/${ids.pnm}`)).json()) as PnmDetail;
+    expect(detail.attended).toEqual([{ title: "Meet the Brothers", at: expect.any(Number) as number }]);
+    const [header, line] = (await (await chair.get(`${path}/export`)).text()).split("\r\n");
+    expect(header).toMatch(/,Meet the Brothers,Meet the Brothers$/);
+    expect(line).toMatch(/,Yes,No$/);
+
+    await chair.send("DELETE", `${path}/${ids.pnm}`);
+    expect(await count(`attendance WHERE event_id = '${event!.id}'`)).toBe(0);
+  });
+
   it("needs a recent sign-in to erase someone", async () => {
     const { chair, ids } = await chapterWithPnm("stale");
     const path = `/api/chapters/stale/cycles/${ids.cycle}/pnms/${ids.pnm}`;
@@ -284,6 +305,6 @@ describe("registrations for chairs", () => {
     ).toBeNull();
     expect(await env.DB.prepare("SELECT 1 FROM person WHERE email = 'stays@erase.test'").first()).not.toBeNull();
     expect((await pnmBrowser.get(`/api/pnm/${ids.cycle}`)).status).toBe(401);
-    expect(await count("audit_log WHERE action = 'pnm.erase'")).toBe(1);
+    expect(await count(`audit_log WHERE action = 'pnm.erase' AND target_id = '${ids.pnm}'`)).toBe(1);
   });
 });

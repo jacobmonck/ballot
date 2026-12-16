@@ -70,6 +70,11 @@ export interface PnmRow {
   // The answer to the form's first question, such as a major.
   summary: string;
   status: PnmStatus;
+  // How many events they came to.
+  events: number;
+  imported: boolean;
+  // Imported, or let in by a helper, and their email isn't confirmed yet.
+  unconfirmed: boolean;
   createdAt: number;
 }
 
@@ -78,6 +83,7 @@ export type PnmStatus = "registered" | "withdrawn";
 export interface PnmDetail extends PnmRow {
   email: string;
   answers: { label: string; answer: string; audience: Audience }[];
+  attended: { title: string; at: number }[];
 }
 
 export interface PublicForm {
