@@ -45,8 +45,8 @@ export function CyclePage() {
         <p role="status" className="panel mt-5 p-4 text-brass">
           {emails.sent} of today's {emails.cap} emails are used.{" "}
           {emails.sent >= emails.cap
-            ? "Until tomorrow, new people can only sign up at an event, where a helper lets them in."
-            : "Registration pauses at the limit."}
+            ? "No codes can be emailed until tomorrow. At events, helpers can still check people in and let in new ones."
+            : "At the limit, nobody can be emailed a code until tomorrow."}
         </p>
       )}
 

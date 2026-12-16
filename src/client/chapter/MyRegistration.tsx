@@ -10,6 +10,7 @@ import { CodeStep } from "./CodeStep";
 import { ErrorText, Field, Narrow } from "./Field";
 import { focusProblem, PersonFields } from "./PersonFields";
 import { Turnstile } from "./Turnstile";
+import { readWaitingCode, type WaitingCode, writeWaitingCode } from "./waitingCode";
 
 // A PNM's own page: what they sent, and ways to change it.
 export function MyRegistration() {
@@ -230,7 +231,11 @@ export function ComeBack({
   const [email, setEmail] = useState("");
   const [human, setHuman] = useState<string | null>(null);
   const [round, setRound] = useState(0);
-  const [codeId, setCodeId] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(() => readWaitingCode(cycleId));
+  const wait = (next: WaitingCode | null) => {
+    writeWaitingCode(cycleId, next);
+    setWaiting(next);
+  };
   const [error, setError] = useState<string | null>(null);
   const { data: site } = useQuery({
     queryKey: ["site-key"],
@@ -242,7 +247,8 @@ export function ComeBack({
     event.preventDefault();
     setError(null);
     try {
-      setCodeId((await change<CodeSent>("POST", `/api/pnm/${cycleId}/code`, { email, turnstile: human })).codeId);
+      const { codeId } = await change<CodeSent>("POST", `/api/pnm/${cycleId}/code`, { email, turnstile: human });
+      wait({ email: email.trim(), codeId });
     } catch (failure) {
       setError(messageOf(failure));
     } finally {
@@ -250,17 +256,19 @@ export function ComeBack({
     }
   };
 
-  if (codeId) {
+  if (waiting) {
     return (
       <Narrow>
         <CodeStep
-          email={email.trim()}
-          onBack={() => setCodeId(null)}
+          email={waiting.email}
+          onBack={() => wait(null)}
           onResend={async () => {
-            await change("POST", `/api/codes/${codeId}/resend`);
+            await change("POST", `/api/codes/${waiting.codeId}/resend`);
+            wait(waiting);
           }}
           onVerify={async (code) => {
-            await change("POST", `/api/codes/${codeId}/verify`, { code });
+            await change("POST", `/api/codes/${waiting.codeId}/verify`, { code });
+            writeWaitingCode(cycleId, null);
             await onVerified?.();
             await client.resetQueries({ queryKey: ["mine", cycleId] });
           }}

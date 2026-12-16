@@ -301,6 +301,44 @@ describe("coming back", () => {
   });
 });
 
+describe("codes for coming back", () => {
+  const ask = (email: string) => new Browser().send("POST", `/api/pnm/${cycle.id}/code`, { email, turnstile: "token" });
+  const sentToday = async () =>
+    (await env.DB.prepare("SELECT sent FROM send_count WHERE scope LIKE 'chapter:%'").first<{ sent: number }>())
+      ?.sent ?? 0;
+
+  beforeEach(async () => {
+    await register(services, cycle.token, { email: "ana@school.test" });
+    await resetSends();
+    services.emails.length = 0;
+  });
+
+  it("counts the emails that go out, and only those", async () => {
+    const strangers = await ask("stranger@school.test");
+    expect((await ask("ana@school.test")).status).toBe(strangers.status);
+    await codeFor(services, "ana@school.test");
+    expect(await sentToday()).toBe(1);
+
+    await resetSends();
+    services.failEmail = true;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await ask("ana@school.test");
+    await vi.waitFor(() => expect(logged).toHaveBeenCalled());
+    expect(await sentToday()).toBe(0);
+  });
+
+  it("sends nothing past the day's limit, and doesn't say so", async () => {
+    await ask("ana@school.test");
+    await codeFor(services, "ana@school.test");
+    await env.DB.prepare("UPDATE send_count SET sent = 1000, last_sent_at = 0 WHERE scope LIKE 'chapter:%'").run();
+    await env.DB.prepare("DELETE FROM send_count WHERE scope NOT LIKE 'chapter:%'").run();
+    services.emails.length = 0;
+    expect((await ask("ana@school.test")).status).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(services.emails).toEqual([]);
+  });
+});
+
 describe("daily cleanup", () => {
   it("erases submissions nobody confirmed after a week, with their photos, and keeps real ones", async () => {
     await register(services, cycle.token, { email: "real@school.test" });

@@ -8,7 +8,14 @@ import { generateKey } from "../code";
 import { hmac, randomCode, sameDigest, sha256 } from "../crypto";
 import { registrationEmail, sendEmail } from "../email";
 import { HttpError, readJson } from "../http";
-import { releaseSend, reserveSend, type Send, type SendCheck } from "../sendLimits";
+import {
+  releaseSend,
+  reserveSend,
+  type Send,
+  type SendCheck,
+  reserveChapterSend,
+  releaseChapterSend,
+} from "../sendLimits";
 import { checkInStatements, PNM_BY_EMAIL } from "./attendance";
 import type { EventRow } from "./events";
 
@@ -105,7 +112,15 @@ export function sendIfRegistered({ chapterId, cycleId, email }: CodeFor, code: s
     )
       .bind(cycleId, chapterId, email)
       .first();
-    if (registered) await emailCode(chapterId, email, code);
+    if (!registered) return;
+    // Counted here, because the reply can't say that only registered emails use up the day.
+    if (!(await reserveChapterSend(chapterId))) throw new Error("the chapter's daily limit is used up");
+    try {
+      await emailCode(chapterId, email, code);
+    } catch (error) {
+      await releaseChapterSend(chapterId);
+      throw error;
+    }
   };
   waitUntil(
     send().catch((error: unknown) => {

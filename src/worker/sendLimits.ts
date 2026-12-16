@@ -77,7 +77,7 @@ async function limitsFor({ address, network, chapterId }: Send) {
   return { limits, chapter };
 }
 
-async function giveBack(limits: Limit[]) {
+async function giveBack(limits: Pick<Limit, "scope">[]) {
   if (limits.length === 0) return;
   await env.DB.batch(
     limits.map(({ scope }) =>
@@ -109,6 +109,11 @@ export async function reserveSend(send: Send): Promise<SendCheck> {
   }
   return "ok";
 }
+
+// Counts an email against the chapter's day on its own, for one whose recipient is only looked up after the others.
+export const reserveChapterSend = (chapterId: string) => take(`chapter:${chapterId}`, Number(env.EMAIL_DAILY_CAP), 0);
+
+export const releaseChapterSend = (chapterId: string) => giveBack([{ scope: `chapter:${chapterId}` }]);
 
 // Counts one sign-up at an event. These are kept without an email, so the email limits don't bound how many are
 // stored. One network can't use up the event, but may hold a crowd, since everyone there can share its wifi.

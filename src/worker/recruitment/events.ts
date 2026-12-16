@@ -62,7 +62,15 @@ export async function eventByToken(token: string): Promise<EventRow> {
 }
 
 // The chapter comes from the caller's membership, so an id from another chapter finds nothing.
-export async function findEvent({ chapter }: Member, id: string): Promise<CountedEvent> {
+export async function findEvent({ chapter }: Member, id: string): Promise<EventRow> {
+  const row = await env.DB.prepare("SELECT * FROM event WHERE chapter_id = ? AND id = ?")
+    .bind(chapter.id, id)
+    .first<EventRow>();
+  if (!row) throw notFound();
+  return row;
+}
+
+export async function findCountedEvent({ chapter }: Member, id: string): Promise<CountedEvent> {
   const row = await env.DB.prepare(`${EVENT_WITH_COUNT} WHERE chapter_id = ? AND id = ?`)
     .bind(chapter.id, id)
     .first<CountedEvent>();
@@ -74,7 +82,7 @@ export async function findEvent({ chapter }: Member, id: string): Promise<Counte
 export const cycleEvents = new Hono<MemberEnv>();
 
 async function inCycle(member: Member, cycleId: string, eventId: string): Promise<CountedEvent> {
-  const row = await findEvent(member, eventId);
+  const row = await findCountedEvent(member, eventId);
   if (row.cycle_id !== cycleId) throw notFound();
   return row;
 }
@@ -115,7 +123,7 @@ cycleEvents.post("/", async (c) => {
     ),
     auditEntry(member, "event.create", id),
   ]);
-  return c.json(chairEvent(await findEvent(member, id)), 201);
+  return c.json(chairEvent(await findCountedEvent(member, id)), 201);
 });
 
 // The token never changes, so codes already printed keep working.
@@ -130,7 +138,7 @@ cycleEvents.put("/:event", async (c) => {
     ).bind(title, place, description, startsAt, endsAt, id),
     auditEntry(member, "event.update", id),
   ]);
-  return c.json(chairEvent(await findEvent(member, id)));
+  return c.json(chairEvent(await findCountedEvent(member, id)));
 });
 
 cycleEvents.delete("/:event", async (c) => {

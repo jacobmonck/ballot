@@ -235,7 +235,12 @@ function People({
       <ul className="mt-1">
         {people.map((person) => (
           <li key={person.id} className="flex items-center gap-3.5 py-2.5">
-            <PnmPhoto name={person.name} url={person.photoUrl} className="size-14 shrink-0 rounded-full text-base" />
+            <PnmPhoto
+              name={person.name}
+              url={person.photoUrl}
+              lazy
+              className="size-14 shrink-0 rounded-full text-base"
+            />
             <span className="min-w-0 flex-1 text-[1.0625rem] font-medium wrap-anywhere">
               {person.name}
               {person.preferredName && <span className="text-chalk"> ({person.preferredName})</span>}

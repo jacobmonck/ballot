@@ -14,11 +14,14 @@ export function PnmPhoto({
   name,
   url,
   className = "",
+  lazy = false,
   onBroken,
 }: {
   name: string;
   url: string | null;
   className?: string;
+  // For long lists, so a phone only downloads the photos on screen.
+  lazy?: boolean;
   onBroken?: () => void;
 }) {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -41,6 +44,7 @@ export function PnmPhoto({
       alt={name}
       referrerPolicy="no-referrer"
       draggable={false}
+      loading={lazy ? "lazy" : undefined}
       className={`bg-stage-lift object-cover select-none ${className}`}
       onError={() => {
         setFailedUrl(url);
