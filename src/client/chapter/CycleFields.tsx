@@ -68,7 +68,7 @@ export function CycleFields({
             />
           )}
         </Field>
-        <Field name="deadline" label="Deadline">
+        <Field name="deadline" label="Deadline" help="To take sign-ups all through rush, set this to the last day.">
           {(props) => (
             <input
               {...props}

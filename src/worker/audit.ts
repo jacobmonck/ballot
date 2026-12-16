@@ -1,7 +1,15 @@
 import { env } from "cloudflare:workers";
 import type { Member } from "./auth/guards";
 
-export type AuditAction = "cycle.create" | "cycle.update" | "form.update" | "pnm.export" | "pnm.erase";
+export type AuditAction =
+  | "cycle.create"
+  | "cycle.update"
+  | "form.update"
+  | "event.create"
+  | "event.update"
+  | "event.delete"
+  | "pnm.export"
+  | "pnm.erase";
 
 // Records who did what to which row. Only ids are stored, never names, emails or answers.
 export function auditEntry(
