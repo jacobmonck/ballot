@@ -5,6 +5,9 @@ import { hmac } from "./crypto";
 const SENDS_PER_EMAIL = 10;
 const SENDS_PER_NETWORK = 5;
 const RESEND_WAIT_MS = 60_000;
+// In a day. A large chapter expects 500 PNMs in a whole cycle.
+const SIGN_UPS_PER_EVENT = 500;
+const SIGN_UPS_PER_NETWORK = 300;
 
 export type SendCheck = "ok" | "too_soon" | "too_many" | "chapter_cap";
 
@@ -105,6 +108,16 @@ export async function reserveSend(send: Send): Promise<SendCheck> {
     return "chapter_cap";
   }
   return "ok";
+}
+
+// Counts one sign-up at an event. These are kept without an email, so the email limits don't bound how many are
+// stored. One network can't use up the event, but may hold a crowd, since everyone there can share its wifi.
+export async function reserveEventPlace(eventId: string, network: string | undefined): Promise<boolean> {
+  if (network) {
+    const hash = await hmac(env.CODE_SECRET, `${networkOf(network)} ${eventId}`);
+    if (!(await take(`event:${eventId}:${hash}`, SIGN_UPS_PER_NETWORK, 0))) return false;
+  }
+  return take(`event:${eventId}`, SIGN_UPS_PER_EVENT, 0);
 }
 
 // For an email that couldn't be sent. Only call it once its code no longer works, or guesses become unlimited.

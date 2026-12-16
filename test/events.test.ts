@@ -457,16 +457,27 @@ describe("signing up at an event", () => {
     expect((await submitAtEvent(browser, event.token)).status).toBe(201);
     expect((await submitAtEvent(browser, event.token)).status).toBe(429);
 
-    await env.DB.prepare(
-      `INSERT INTO pending_registration (id, chapter_id, cycle_id, email, name, photo_id, form_version, answers, event_id, created_at)
-       SELECT p.id || number.value, chapter_id, cycle_id, number.value || email, name, photo_id, form_version, answers, event_id, 1
-       FROM pending_registration p, json_each(?) AS number WHERE event_id = ?`,
-    )
-      .bind(JSON.stringify(Array.from({ length: 499 }, (_, index) => index)), event.id)
-      .run();
-    const full = await submitAtEvent(new Browser(), event.token, { email: "one-more@school.test" });
-    expect(full.status).toBe(503);
     expect(await count(`photo WHERE chapter_id = '${chapter.id}'`)).toBe(1);
+  });
+
+  it("holds a limited number of sign-ups per event, and fewer from one network", async () => {
+    const event = await addEvent(chair, slug, cycle.id);
+    const [crowd, elsewhere] = [new Browser(), new Browser()];
+    const signUp = async (browser: Browser, name: string) =>
+      (await submitAtEvent(browser, event.token, { email: `${name}@school.test` })).status;
+    const used = (scope: string, sent: number) =>
+      env.DB.prepare("UPDATE send_count SET sent = ? WHERE scope LIKE ?").bind(sent, scope).run();
+
+    expect(await signUp(crowd, "first")).toBe(201);
+    await used(`event:${event.id}:%`, 300);
+    expect(await signUp(crowd, "second")).toBe(503);
+    expect(await signUp(elsewhere, "third")).toBe(201);
+
+    // Only one of two at once gets the last place.
+    await used(`event:${event.id}`, 499);
+    const last = await Promise.all([signUp(new Browser(), "fourth"), signUp(new Browser(), "fifth")]);
+    expect(last.toSorted()).toEqual([201, 503]);
+    expect(await count(`photo WHERE chapter_id = '${chapter.id}'`)).toBe(3);
   });
 
   it("sends another code after the deadline until shortly after check-in closes", async () => {
