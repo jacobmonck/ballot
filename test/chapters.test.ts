@@ -196,6 +196,18 @@ describe("registrations for chairs", () => {
     expect(await (await chair.get(path)).json()).toMatchObject({ code: "sign_in_again" });
   });
 
+  it("needs a recent sign-in to erase someone", async () => {
+    const { chair, ids } = await chapterWithPnm("stale");
+    const path = `/api/chapters/stale/cycles/${ids.cycle}/pnms/${ids.pnm}`;
+    await env.DB.prepare(`UPDATE "session" SET "createdAt" = ?`)
+      .bind(new Date(Date.now() - 16 * 60_000).toISOString())
+      .run();
+    const response = await chair.send("DELETE", path);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ code: "sign_in_again" });
+    expect((await chair.get(path)).status).toBe(200);
+  });
+
   it("erases everything about one person and nobody else", async () => {
     const { chair, cycle, ids, pnmBrowser } = await chapterWithPnm("erase");
     await register(services, cycle.token, { email: "stays@erase.test" });

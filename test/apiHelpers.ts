@@ -48,8 +48,8 @@ export async function codeFor(services: Services, email: string): Promise<string
 // A browser: keeps cookies, honours their paths, and sends Origin.
 export class Browser {
   private cookies = new Map<string, { value: string; path: string }>();
-  // Its own address, so tests don't share rate limits.
-  private ip = `2001:db8::${crypto.randomUUID().slice(0, 4)}:${crypto.randomUUID().slice(0, 4)}`;
+  // Its own network, so tests don't share rate limits.
+  constructor(private ip = `2001:db8:${crypto.randomUUID().slice(0, 4)}:${crypto.randomUUID().slice(0, 4)}::1`) {}
 
   async fetch(path: string, init: RequestInit & { json?: unknown } = {}): Promise<Response> {
     const { json, ...rest } = init;

@@ -115,7 +115,7 @@ pnms.get("/:pnm", async (c) => {
 });
 
 // Erases one person from this cycle: registration, photo, sign-ins and any submission still waiting for a code.
-pnms.delete("/:pnm", async (c) => {
+pnms.delete("/:pnm", requireFreshSignIn, async (c) => {
   const member = c.get("member");
   const row = await findPnm(member, c.req.param("cycle")!, c.req.param("pnm"));
   const scope = [row.cycle_id, row.email] as const;

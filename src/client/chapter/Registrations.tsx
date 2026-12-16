@@ -116,6 +116,7 @@ function Detail({
   onErased: () => void;
 }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const { data: person, error } = useQuery({
     queryKey: ["pnm", path, id],
     queryFn: () => get<PnmDetail>(`${path}/${id}`),
@@ -135,7 +136,8 @@ function Detail({
       onErased();
       await Promise.all(["pnms", "cycle", "cycles"].map((name) => client.invalidateQueries({ queryKey: [name] })));
     } catch (failure) {
-      setProblem(messageOf(failure));
+      if (failure instanceof ApiFailure && failure.code === "sign_in_again") navigate(signInPath(true));
+      else setProblem(messageOf(failure));
     }
   };
 

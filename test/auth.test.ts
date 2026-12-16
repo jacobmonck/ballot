@@ -114,6 +114,20 @@ describe("sign-in", () => {
     await vi.waitFor(() => expect(services.emails).toHaveLength(6));
   });
 
+  it("counts every IPv6 address in one network together", async () => {
+    const chapter = await createChapter("rotate");
+    await invite(chapter.id, "rotate@school.test", ["chair"]);
+    const addresses = ["2001:db8:5:6::1", "2001:DB8:5:6:a:b:c:d", "2001:0db8:0005:0006::2", "2001:db8:5:6:7::"];
+    for (let asked = 0; asked < 8; asked++) {
+      await askForCode(new Browser(addresses[asked % addresses.length]), "rotate@school.test");
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      await env.DB.prepare("UPDATE send_count SET last_sent_at = 0").run();
+    }
+    expect(services.emails).toHaveLength(5);
+    await askForCode(new Browser("2001:db8:5:7::1"), "rotate@school.test");
+    await vi.waitFor(() => expect(services.emails).toHaveLength(6));
+  });
+
   it("ends a sign-in as soon as it is revoked", async () => {
     const chair = await member(services, await createChapter("revoke"), ["chair"]);
     expect((await chair.get("/api/me")).status).toBe(200);
