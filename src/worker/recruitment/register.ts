@@ -16,7 +16,7 @@ import { formatZoned } from "../../shared/time";
 import { sha256 } from "../crypto";
 import { emailInput, HttpError, notFound, readJson, readUpload } from "../http";
 import { siteOrigins } from "../origins";
-import { reserveEventPlace, reserveSend } from "../sendLimits";
+import { releaseSend, reserveEventPlace, reserveSend } from "../sendLimits";
 import { checkIn, eventTimes, requireCheckInOpen } from "./attendance";
 import { newCode, PNM_COOKIE, requireSend, sendCode, sendFor, sendIfRegistered } from "./codes";
 import { type CycleRow, cycleTimes, latestForm } from "./cycles";
@@ -140,6 +140,8 @@ async function holdSubmission(c: Context, cycle: CycleWithChapter, event: EventR
   const reserved = await reserveSend({ ...send, keepWhenCapped: event !== null });
   if (!(event && reserved === "chapter_cap")) requireSend(reserved);
   if (event && !(await reserveEventPlace(event.id, c.req.header("CF-Connecting-IP")))) {
+    // No code was made, so nothing can be guessed with the send this gives back.
+    if (reserved === "ok") await releaseSend(send);
     throw new HttpError(503, "busy", "Too many people are signing up right now. Ask someone at the check-in table.");
   }
 

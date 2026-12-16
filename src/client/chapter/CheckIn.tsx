@@ -14,6 +14,8 @@ import { readWaitingCode } from "./waitingCode";
 // So a page opened early turns into a check-in page by itself.
 const REFRESH_MS = 30_000;
 
+const registerPath = (token: string) => `/api/events/${encodeURIComponent(token)}/register`;
+
 // What the code by the door opens. Loading it never checks anyone in, because previews and reloads load it too.
 export function CheckIn() {
   const token = useParams().token!;
@@ -23,8 +25,10 @@ export function CheckIn() {
     refetchInterval: REFRESH_MS,
   });
 
-  if (error && !data) {
-    const missing = error instanceof ApiFailure && error.status === 404;
+  const missing = error instanceof ApiFailure && error.status === 404;
+  // Deleting an event takes it off phones that already have it open, except where someone is entering a code. That
+  // still registers them.
+  if (error && (!data || (missing && !readWaitingCode(registerPath(token))))) {
     return (
       <CenteredMessage title={missing ? "This code doesn't work any more" : "Couldn't load this page"}>
         {missing ? "Ask someone at the event." : messageOf(error)}
@@ -46,7 +50,7 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
     queryKey: ["mine", cycle.id],
     queryFn: () => get<MyRegistration>(`/api/pnm/${cycle.id}`),
   });
-  const submitTo = `/api/events/${encodeURIComponent(token)}/register`;
+  const submitTo = registerPath(token);
   // After a reload, anyone with a code to enter goes back to entering it.
   const [step, setStep] = useState<"choose" | "return" | "new">(() =>
     readWaitingCode(submitTo) ? "new" : readWaitingCode(cycle.id) ? "return" : "choose",
@@ -74,6 +78,10 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
     } catch (failure) {
       // Someone who withdrew is asked on the next screen.
       if (!(failure instanceof ApiFailure && failure.code === "withdrawn")) setError(messageOf(failure));
+      // The event may have been deleted since this page loaded.
+      if (failure instanceof ApiFailure && failure.status === 404) {
+        await client.invalidateQueries({ queryKey: ["event", token] });
+      }
     } finally {
       setBusy(false);
     }
@@ -184,9 +192,10 @@ function Door({ token, data }: { token: string; data: PublicEvent }) {
           type="button"
           className="link mx-auto mt-6 block"
           onClick={() => {
-            void change("POST", `/api/pnm/${cycle.id}/sign-out`).then(() =>
-              client.resetQueries({ queryKey: ["mine", cycle.id] }),
-            );
+            setError(null);
+            change("POST", `/api/pnm/${cycle.id}/sign-out`)
+              .then(() => client.resetQueries({ queryKey: ["mine", cycle.id] }))
+              .catch((failure: unknown) => setError(messageOf(failure)));
           }}
         >
           Not you?

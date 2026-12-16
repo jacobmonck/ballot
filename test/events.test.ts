@@ -513,6 +513,11 @@ describe("signing up at an event", () => {
     expect(await signUp(crowd, "first")).toBe(201);
     await used(`event:${event.id}:%`, 300);
     expect(await signUp(crowd, "second")).toBe(503);
+    // No email went out, so the chapter's day isn't charged for one.
+    const today = (await env.DB.prepare("SELECT sent FROM send_count WHERE scope = ?")
+      .bind(`chapter:${chapter.id}`)
+      .first<{ sent: number }>())!;
+    expect(today.sent).toBe(1);
     expect(await signUp(elsewhere, "third")).toBe(201);
 
     // Only one of two at once gets the last place.
