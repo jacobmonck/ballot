@@ -69,7 +69,7 @@ export function CyclePage() {
       </nav>
 
       {tab === "people" && (
-        <Registrations path={`${path}/pnms`} cycle={cycle} questions={form.questions} timeZone={timeZone} />
+        <Registrations cyclePath={path} cycle={cycle} questions={form.questions} timeZone={timeZone} />
       )}
       {tab === "events" && <Events cycleId={cycleId} />}
       {tab === "form" && (

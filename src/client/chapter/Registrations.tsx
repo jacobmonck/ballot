@@ -7,9 +7,10 @@ import { formatZoned } from "../../shared/time";
 import { PnmPhoto } from "../components/PnmPhoto";
 import { Sheet } from "../components/Sheet";
 import { ApiFailure, change, get, getFile, messageOf } from "./api";
-import { LoadError } from "./ChairRoutes";
+import { LoadError, useChapter } from "./ChairRoutes";
 import { ErrorText } from "./Field";
 import { signInPath } from "./SignIn";
+import { StartRoom } from "./StartRoom";
 
 // Rarely needed, and it brings a validator the other pages don't use.
 const ImportPeople = lazy(() => import("./ImportPeople"));
@@ -18,16 +19,18 @@ const ImportPeople = lazy(() => import("./ImportPeople"));
 const REFRESH_MS = 15_000;
 
 export function Registrations({
-  path,
+  cyclePath,
   cycle,
   questions,
   timeZone,
 }: {
-  path: string;
+  cyclePath: string;
   cycle: CycleInfo;
   questions: Question[];
   timeZone: string;
 }) {
+  const path = `${cyclePath}/pnms`;
+  const { memberWord } = useChapter();
   const navigate = useNavigate();
   const { data: people, error } = useQuery({
     queryKey: ["pnms", path],
@@ -37,7 +40,7 @@ export function Registrations({
   const [search, setSearch] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [importing, setImporting] = useState(false);
+  const [task, setTask] = useState<"import" | "room" | null>(null);
 
   if (error && !people) return <LoadError error={error} />;
   if (!people) return <p className="text-chalk">Loading</p>;
@@ -63,16 +66,27 @@ export function Registrations({
     }
   };
 
-  if (importing) {
+  if (task === "room") {
+    return (
+      <StartRoom
+        path={cyclePath}
+        people={people}
+        timeZone={timeZone}
+        memberWord={memberWord}
+        onClose={() => setTask(null)}
+      />
+    );
+  }
+  if (task === "import") {
     return (
       <Suspense fallback={<p className="text-chalk">Loading</p>}>
-        <ImportPeople path={path} questions={questions} onClose={() => setImporting(false)} />
+        <ImportPeople path={path} questions={questions} onClose={() => setTask(null)} />
       </Suspense>
     );
   }
 
   const importButton = (
-    <button type="button" className="btn btn-secondary" onClick={() => setImporting(true)}>
+    <button type="button" className="btn btn-secondary" onClick={() => setTask("import")}>
       Import CSV
     </button>
   );
@@ -103,6 +117,9 @@ export function Registrations({
           Download CSV
         </button>
         {importButton}
+        <button type="button" className="btn btn-primary" onClick={() => setTask("room")}>
+          Start a voting room
+        </button>
       </div>
       <p className="type-caption mt-2 text-chalk">
         The file leaves Ballot's protection. Keep it private, and delete it when you're done.
@@ -176,7 +193,7 @@ function Detail({
   if (!person) return <p className="px-2 py-4 text-chalk">Loading</p>;
 
   const erase = async () => {
-    const warning = `Erase ${person.name}? Their registration and photo are deleted for good, and they can't undo it.`;
+    const warning = `Erase ${person.name}? Their registration and photo are deleted for good, and they can't undo it. Voting rooms lose their details too, but files someone already downloaded aren't affected.`;
     if (!confirm(warning)) return;
     setProblem(null);
     try {

@@ -6,10 +6,11 @@ import type { Answers, Question } from "../../shared/registration";
 import { formatZoned } from "../../shared/time";
 import { auditEntry } from "../audit";
 import { type Member, type MemberEnv, requireFreshSignIn } from "../auth/guards";
-import { notFound } from "../http";
+import { HttpError, notFound } from "../http";
 import { findCycle, latestForm } from "./cycles";
 import { addImportRoutes } from "./importPnms";
 import { photoResponse } from "./photos";
+import { eraseFromRooms } from "./roomCopies";
 
 interface Row {
   id: string;
@@ -146,6 +147,18 @@ pnms.delete("/:pnm", requireFreshSignIn, async (c) => {
   const member = c.get("member");
   const row = await findPnm(member, c.req.param("cycle")!, c.req.param("pnm"));
   const scope = [row.cycle_id, row.email] as const;
+
+  // Rooms go first. If one fails, nothing has been erased and the chair knows to try again.
+  try {
+    await eraseFromRooms(row.id);
+  } catch (error) {
+    console.error("Not erased from a room", error instanceof Error ? error.message : "unknown");
+    throw new HttpError(
+      503,
+      "room_busy",
+      "We couldn't remove them from a voting room. Nothing is erased yet. Try again.",
+    );
+  }
 
   const { results: photos } = await env.DB.prepare(
     `SELECT id, r2_key FROM photo WHERE chapter_id = ?1 AND (id = ?2 OR id IN

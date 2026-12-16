@@ -10,6 +10,7 @@ export type AuditAction =
   | "event.delete"
   | "attendance.undo"
   | "attendance.let_in"
+  | "room.create"
   | "pnm.import"
   | "pnm.export"
   | "pnm.erase";

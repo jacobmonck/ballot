@@ -44,6 +44,8 @@ CREATE TABLE room_copy (
   cycle_id   TEXT NOT NULL,
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
+  -- Null until everyone is in the room. Erasing someone waits for it, so a copy can't arrive afterwards.
+  loaded_at  INTEGER,
   FOREIGN KEY (chapter_id, cycle_id) REFERENCES cycle (chapter_id, id),
   FOREIGN KEY (chapter_id, created_by) REFERENCES membership (chapter_id, id)
 );
