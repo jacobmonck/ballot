@@ -214,7 +214,14 @@ export function EventPage() {
           </>
         )}
       </People>
-      {wanted && here.length + missing.length === 0 && <p className="mt-6 text-chalk">Nobody matches "{search}".</p>}
+      {roster.people.length === 0 && attendance.waiting.length === 0 && (
+        <p className="mt-6 text-chalk">
+          Nobody has registered yet. People appear here once they register or scan the event's code.
+        </p>
+      )}
+      {roster.people.length > 0 && wanted && here.length + missing.length === 0 && (
+        <p className="mt-6 text-chalk">Nobody matches "{search}".</p>
+      )}
     </>
   );
 }

@@ -75,7 +75,15 @@ rooms.get("/", async (c) => {
 rooms.post("/", async (c) => {
   const member = c.get("member");
   const cycle = await findCycle(member, c.req.param("cycle")!);
-  const body = await readJson(c, z.object({ pnmIds: z.array(z.string().max(64)).min(1).max(MAX_ROOM_PNMS) }));
+  const body = await readJson(
+    c,
+    z.object({
+      pnmIds: z
+        .array(z.string().max(64))
+        .min(1)
+        .max(MAX_ROOM_PNMS, `A room holds up to ${MAX_ROOM_PNMS} people. Choose fewer.`),
+    }),
+  );
   const ids = [...new Set(body.pnmIds)];
 
   const { results: people } = await env.DB.prepare(
@@ -171,29 +179,81 @@ rooms.post("/:code/photos", async (c) => {
   return c.json({ failed });
 });
 
+// One person in one room.
+interface Copy {
+  room_code: string;
+  pnm_id: string;
+  room_pnm_id: string;
+  created_at: number;
+  loaded_at: number | null;
+}
+
+const COPY_SQL = `SELECT room_copy.room_code, pnm_id, room_pnm_id, room_copy.created_at, loaded_at
+  FROM room_copy_pnm JOIN room_copy ON room_copy.room_code = room_copy_pnm.room_code`;
+
+// Takes people out of rooms, and returns how many couldn't be. However many there are, this takes one database
+// query, because a free plan allows 50 in a run.
+async function removeCopies(copies: Copy[]): Promise<number> {
+  const removed: Copy[] = [];
+  for (const copy of copies) {
+    try {
+      if (copy.loaded_at === null && copy.created_at > Date.now() - FILLING_MS) throw new Error("still being filled");
+      await env.ROOM.getByName(copy.room_code).removePnm(copy.room_pnm_id);
+      removed.push(copy);
+    } catch (error) {
+      console.error(`Not erased from room ${copy.room_code}`, error instanceof Error ? error.message : "unknown");
+    }
+  }
+  if (removed.length > 0) {
+    await env.DB.prepare(
+      `DELETE FROM room_copy_pnm WHERE (room_code, pnm_id) IN
+         (SELECT value ->> 'room_code', value ->> 'pnm_id' FROM json_each(?))`,
+    )
+      .bind(JSON.stringify(removed))
+      .run();
+    await env.PHOTOS.delete(removed.map((copy) => roomPhotoKey(copy.room_code, copy.room_pnm_id)));
+  }
+  return copies.length - removed.length;
+}
+
 // Removes someone from every room they were copied to. Throws if any room couldn't do it, so the caller must not
 // erase them yet. Running it again is safe.
 export async function eraseFromRooms(pnmId: string): Promise<void> {
-  const { results: copies } = await env.DB.prepare(
-    `SELECT room_copy.room_code, room_pnm_id, created_at, loaded_at
-     FROM room_copy_pnm JOIN room_copy ON room_copy.room_code = room_copy_pnm.room_code WHERE pnm_id = ?`,
-  )
-    .bind(pnmId)
-    .all<{ room_code: string; room_pnm_id: string; created_at: number; loaded_at: number | null }>();
-
-  for (const { room_code: code, room_pnm_id: roomPnmId, created_at, loaded_at } of copies) {
-    if (loaded_at === null && created_at > Date.now() - FILLING_MS) throw new Error(`room ${code} is being filled`);
-    await env.ROOM.getByName(code).removePnm(roomPnmId);
-    await env.DB.prepare("DELETE FROM room_copy_pnm WHERE room_code = ? AND pnm_id = ?").bind(code, pnmId).run();
-    await env.PHOTOS.delete(roomPhotoKey(code, roomPnmId));
-  }
+  const { results } = await env.DB.prepare(`${COPY_SQL} WHERE pnm_id = ?`).bind(pnmId).all<Copy>();
+  if ((await removeCopies(results)) > 0) throw new Error("a room still has them");
 }
 
-// Forgets a room that has expired, with any photo it never learned about.
-export async function forgetRoom(code: string): Promise<void> {
-  if (await env.ROOM.getByName(code).exists()) return;
-  // A room holds fewer people than one listing returns.
-  const { objects } = await env.PHOTOS.list({ prefix: `${code}/` });
-  if (objects.length > 0) await env.PHOTOS.delete(objects.map(({ key }) => key));
-  await env.DB.prepare("DELETE FROM room_copy WHERE room_code = ?").bind(code).run();
+// Removes PNMs who registered before a time, in cycles that ended before it, from their rooms. Any that a room
+// couldn't remove stay for the next run.
+export async function eraseOldFromRooms(before: number, limit: number): Promise<void> {
+  const { results } = await env.DB.prepare(
+    `${COPY_SQL} JOIN pnm ON pnm.id = pnm_id JOIN cycle ON cycle.id = pnm.cycle_id
+     WHERE pnm.created_at < ?1 AND cycle.deadline_at < ?1 LIMIT ?2`,
+  )
+    .bind(before, limit)
+    .all<Copy>();
+  await removeCopies(results);
+}
+
+// Forgets rooms that have expired, with any photos they never learned about.
+export async function forgetExpiredRooms(limit: number): Promise<void> {
+  const { results } = await env.DB.prepare("SELECT room_code FROM room_copy ORDER BY created_at LIMIT ?")
+    .bind(limit)
+    .all<{ room_code: string }>();
+  const expired: string[] = [];
+  for (const { room_code: code } of results) {
+    try {
+      if (await env.ROOM.getByName(code).exists()) continue;
+      // A room holds fewer people than one listing returns.
+      const { objects } = await env.PHOTOS.list({ prefix: `${code}/` });
+      if (objects.length > 0) await env.PHOTOS.delete(objects.map(({ key }) => key));
+      expired.push(code);
+    } catch (error) {
+      console.error(`Room ${code} not checked`, error instanceof Error ? error.message : "unknown");
+    }
+  }
+  if (expired.length === 0) return;
+  await env.DB.prepare("DELETE FROM room_copy WHERE room_code IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(expired))
+    .run();
 }

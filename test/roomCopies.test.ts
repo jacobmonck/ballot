@@ -112,6 +112,12 @@ describe("starting a voting room", () => {
     expect(shown).toContain("answer to talk");
   });
 
+  it("says how many people fit in a room", async () => {
+    const response = await start(Array.from({ length: 501 }, () => crypto.randomUUID()));
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: string }).error).toBe("A room holds up to 500 people. Choose fewer.");
+  });
+
   it("refuses people who withdrew, and ids from elsewhere", async () => {
     const [ana] = await twoPeople();
     expect((await start([crypto.randomUUID()])).status).toBe(400);
@@ -282,6 +288,31 @@ describe("the daily job", () => {
     expect(await roomPhotos(code)).toBe(1);
     await cleanUp(env);
     expect(await roomPhotos(code)).toBe(0);
+  });
+
+  it("stays under the 50 database queries a free plan allows, however much there is to erase", async () => {
+    const ids = await twoPeople();
+    for (let room = 0; room < 4; room++) {
+      const { code } = await started(ids);
+      if (room < 2) await runDurableObjectAlarm(env.ROOM.getByName(code));
+    }
+    await env.DB.prepare(
+      `INSERT INTO photo (id, chapter_id, r2_key, content_type, created_at)
+       SELECT ?1 || value, chapter_id, ?1 || value, 'image/jpeg', 1
+       FROM cycle, json_each(?2) WHERE cycle.id = ?1`,
+    )
+      .bind(cycle.id, JSON.stringify(Array.from({ length: 120 }, (_, index) => index)))
+      .run();
+    await age();
+
+    const queries = vi.spyOn(env.DB, "prepare");
+    await cleanUp(env, Date.now() + 361 * DAY_MS);
+    const used = queries.mock.calls.length;
+    queries.mockRestore();
+    expect(await left()).toBe(0);
+    expect(await count(`photo WHERE id LIKE '${cycle.id}%'`)).toBe(0);
+    expect(used).toBeGreaterThan(9);
+    expect(used).toBeLessThan(25);
   });
 
   it("forgets rooms that have expired", async () => {

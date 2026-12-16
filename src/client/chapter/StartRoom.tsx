@@ -9,6 +9,7 @@ import { change, get, messageOf } from "./api";
 import { ErrorText } from "./Field";
 
 const PHOTOS_PER_REQUEST = 10;
+const MAX_PEOPLE = 500;
 
 interface Photos {
   total: number;
@@ -176,11 +177,13 @@ export function StartRoom({
         {eligible.length === 0 && <li className="p-4 text-chalk">Nobody matches.</li>}
       </ul>
 
-      <ErrorText>{error}</ErrorText>
+      <ErrorText>
+        {chosen.length > MAX_PEOPLE ? `A room holds up to ${MAX_PEOPLE} people. Choose fewer.` : error}
+      </ErrorText>
       <button
         type="button"
         className="btn btn-primary mt-5"
-        disabled={busy || chosen.length === 0}
+        disabled={busy || chosen.length === 0 || chosen.length > MAX_PEOPLE}
         onClick={() => void start()}
       >
         Start a room with {chosen.length} {chosen.length === 1 ? "person" : "people"}
